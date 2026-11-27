@@ -89,6 +89,17 @@ class SignedReleaseTest(unittest.TestCase):
         installed["ryoku-rashin"] = self.apps["ryoku-rashin"]["version"]
         self.assertEqual(update.pending_packages(release, "x86_64", installed), {})
 
+    def test_installed_components_are_offered_after_bootstrap(self):
+        hub = {"name": "ryoku-hub-1.1.1-2-x86_64.pkg.tar.zst",
+               "version": "1:1.1.1-2", "size": 300, "sha256": "a" * 64}
+        hypr = dict(hub, name="ryoku-desktop-hyprland-1.1.1-2-x86_64.pkg.tar.zst")
+        self.manifest["components"] = {"x86_64": {"ryoku-desktop-hyprland": hypr, "ryoku-hub": hub}}
+        release = update.read_release(self.temp, self.sign(self.manifest))
+        installed = {update.PACKAGE: release["version"], "ryoku-hub": "1:1.1.1-1"}
+        self.assertEqual(update.pending_packages(release, "x86_64", installed), {"ryoku-hub": hub})
+        installed["ryoku-hub"] = "1:1.1.1-3"
+        self.assertEqual(update.pending_packages(release, "x86_64", installed), {})
+
     def test_signed_manifest_cannot_redirect_an_app_asset_or_add_a_system_package(self):
         music = self.apps["ryotunes"]
         for apps in ({"ryotunes": dict(music, name="../" + music["name"])},
@@ -99,6 +110,12 @@ class SignedReleaseTest(unittest.TestCase):
                 self.manifest["apps"] = {"x86_64": apps}
                 with self.assertRaises(update.UpdateError):
                     update.read_release(path, self.sign(self.manifest, path))
+        with tempfile.TemporaryDirectory(dir=self.temp) as tmp:
+            path = Path(tmp)
+            self.manifest.pop("apps")
+            self.manifest["components"] = {"x86_64": {"ryotunes": music}}
+            with self.assertRaises(update.UpdateError):
+                update.read_release(path, self.sign(self.manifest, path))
 
     def test_package_signature_covers_the_archive_bytes(self):
         package = self.temp / "style-x.pkg.tar.zst"

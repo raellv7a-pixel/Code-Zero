@@ -39,11 +39,13 @@ var chapters = [
         ]
     },
     {
-        title: "Input & shortcuts",
+        title: "Keys & Apps",
         pages: [
             { id: "keyboard", name: "Keyboard", subtitle: "Choose layouts, key repeat and feedback when typing." },
             { id: "pointer", name: "Mouse & pointer", subtitle: "Tune the mouse, trackpad, cursor and hot corners." },
             { id: "shortcuts", name: "Keyboard shortcuts", subtitle: "Find, edit and add shortcuts for the desktop and your apps." },
+            { id: "quickApps", name: "Quick Apps", subtitle: "Use custom shortcuts to show and hide your favourite apps.", keywords: ["special workspace", "scratchpad", "workspace especial"] },
+            { id: "appoverrides", name: "App overrides", subtitle: "Set appearance for one app without changing the desktop defaults.", glyph: "tune" },
             { id: "dictation", name: "Dictation", subtitle: "Set up voice typing and its transcription engine.", tint: "teal" }
         ]
     },

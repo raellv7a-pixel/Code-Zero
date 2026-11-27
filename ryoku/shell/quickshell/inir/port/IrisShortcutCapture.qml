@@ -17,6 +17,10 @@ Column {
     property bool expanded: false
     property bool recording: false
     property string status: ""
+    property string forming: ""
+    property string pendingChord: ""
+    property int pressedKey: 0
+    property int pressedScan: 0
     property var modifiers: []
     readonly property var modifierOrder: ["SUPER", "CTRL", "ALT", "SHIFT"]
     readonly property var tokens: root.chord.split("+").map(key => key.trim()).filter(Boolean)
@@ -27,9 +31,20 @@ Column {
 
     spacing: PrismTheme.dp(8)
 
+    function startRecording(): void {
+        if (root.recording || RyokuUi.Wm.caps.submap !== true) return;
+        root.status = "";
+        root.forming = "";
+        recorder.forceActiveFocus();
+        root.recording = true;
+        RyokuUi.Wm.enterSubmap("record");
+    }
+
     function endRecording(): void {
         if (!root.recording) return;
         root.recording = false;
+        root.forming = "";
+        root.pendingChord = "";
         RyokuUi.Wm.resetSubmap();
         recorder.focus = false;
     }
@@ -69,10 +84,7 @@ Column {
             enabled_: RyokuUi.Wm.caps.submap === true
             onClicked: {
                 if (root.recording) { root.endRecording(); return; }
-                root.status = "";
-                recorder.forceActiveFocus();
-                root.recording = true;
-                RyokuUi.Wm.enterSubmap("record");
+                root.startRecording();
             }
         }
         PrismPill {
@@ -106,13 +118,33 @@ Column {
         Keys.onPressed: event => {
             if (!root.recording) return;
             event.accepted = true;
-            if (event.isAutoRepeat) return;
+            if (event.isAutoRepeat || root.pendingChord) return;
             if (event.key === Qt.Key_Escape) { root.endRecording(); return; }
-            const chord = Combos.chordFrom(event);
             const held = Combos.formingChord(event);
-            if (chord) root.accept(chord);
-            else if (event.key === Qt.Key_Ccedilla) root.accept((held ? held + " + " : "") + "ccedilla");
-            else root.status = held || Translation.tr("Press the keys together or use the on-screen keyboard.");
+            const chord = Combos.chordFrom(event)
+                || (event.key === Qt.Key_Ccedilla ? (held ? held + " + " : "") + "ccedilla" : "");
+            root.forming = chord || held;
+            root.status = root.forming ? "" : Translation.tr("Press the keys together or use the on-screen keyboard.");
+            if (chord) {
+                root.pendingChord = chord;
+                root.pressedKey = event.key;
+                root.pressedScan = event.nativeScanCode ?? 0;
+            }
+        }
+        Keys.onReleased: event => {
+            if (!root.recording) return;
+            event.accepted = true;
+            if (root.pendingChord) {
+                // Keep the submap active through release bindings, not just key-down.
+                if (root.pressedScan ? event.nativeScanCode !== root.pressedScan : event.key !== root.pressedKey)
+                    return;
+                const chord = root.pendingChord;
+                root.pendingChord = "";
+                root.forming = "";
+                root.accept(chord);
+                return;
+            }
+            root.forming = Combos.formingChord(event);
         }
     }
 
@@ -121,9 +153,18 @@ Column {
     PrismText {
         width: root.width
         wrapMode: Text.Wrap
-        visible: text.length > 0
+        visible: text.length > 0 && !root.forming
         text: root.status || (root.recording ? Translation.tr("Press the keys together. Esc cancels recording.") : root.chord)
         font.weight: Font.DemiBold
+    }
+
+    Ui.KeyChord {
+        visible: root.forming.length > 0
+        height: visible ? implicitHeight : 0
+        keys: root.forming.split(" + ").filter(Boolean)
+        us: PrismTheme.dp(22) / 50
+        dark: PrismTheme.light
+        motionEnabled: false
     }
 
     Column {

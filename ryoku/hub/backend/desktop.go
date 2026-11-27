@@ -29,6 +29,7 @@ import (
 //	desktop icon-theme apply            reapply the remembered theme
 //	desktop variants <layout>           list keyboard variants
 //	desktop plugins <verb>              compositor plugin subsystem
+//	desktop quick-apps <verb>           inspect or save managed app shortcuts
 
 func desktopStorePath() string { return filepath.Join(ryokuConfigDir(), "desktop.json") }
 
@@ -83,7 +84,7 @@ func wmSplit() (string, map[string]bool) {
 
 func runDesktop(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("desktop needs get|defaults|schema|unhonored|save|preview|restore|set-rebind|cursors|icons|icon-theme|layouts|variants|plugins|scheme|anim-preset")
+		return fmt.Errorf("desktop needs get|defaults|schema|unhonored|save|preview|restore|set-rebind|cursors|icons|icon-theme|layouts|variants|plugins|quick-apps|scheme|anim-preset")
 	}
 	switch args[0] {
 	case "get":
@@ -118,6 +119,8 @@ func runDesktop(args []string) error {
 		return setRebind(args[1], chosen)
 	case "plugins":
 		return pluginsDesktop(args[1:])
+	case "quick-apps":
+		return quickAppsDesktop(args[1:])
 	case "cursors":
 		return printJSON(listCursorThemes())
 	case "icons":
@@ -258,6 +261,7 @@ func saveDesktop(raw string) error {
 	}
 	return withDesktopLock(func() error {
 		before, _ := effectiveCursor()
+		preserveQuickApps(m, readJSONMap(desktopStorePath()))
 		if err := atomicWrite(desktopStorePath(), mustJSON(m), 0o644); err != nil {
 			return err
 		}
@@ -589,15 +593,18 @@ func setHyprSections(sections map[string]any) error {
 // withDesktopLock serializes read-modify-write of desktop.json against the GUI
 // save, so a concurrent write cannot drop the other's change.
 func withDesktopLock(fn func() error) error {
-	_ = os.MkdirAll(ryokuConfigDir(), 0o755)
+	if err := os.MkdirAll(ryokuConfigDir(), 0o755); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(filepath.Join(ryokuConfigDir(), ".desktop.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return fn()
+		return err
 	}
 	defer f.Close()
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX) == nil {
-		defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
 	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return fn()
 }
 

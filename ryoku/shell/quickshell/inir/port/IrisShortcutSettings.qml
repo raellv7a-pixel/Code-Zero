@@ -51,6 +51,11 @@ Singleton {
                     return Translation.trLabel(bind.label || bind.desc || bind.combo);
             }
         }
+        if (IrisQuickAppsSettings.supported) {
+            const quickApp = (document.value("wm.hyprland.quickApps") ?? [])
+                .find(record => record.enabled && requested.has(Combos.normKeys(record.keys)));
+            if (quickApp) return quickApp.name;
+        }
         const custom = document.value("desktop.keybinds") ?? [];
         const at = custom.findIndex((record, i) => i !== customIndex && requested.has(Combos.normKeys(record.keys)));
         return at < 0 ? "" : Translation.tr(root.presetOf(custom[at])?.label ?? "Custom shortcuts");

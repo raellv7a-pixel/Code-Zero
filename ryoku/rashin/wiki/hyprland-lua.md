@@ -44,6 +44,27 @@ Put that line in `~/.config/hypr/user.lua`. Prefer the Keybinds page in Ryoku Hu
 for ordinary remaps; the raw file is the escape hatch for an action the editor
 does not offer.
 
+### Quick Apps
+
+In Style-X, open **Settings → Keys & Apps → Quick Apps**. Add an installed
+app, record a shortcut, and save. The shortcut opens the app if needed; press
+it again to hide the app without closing it. Each Quick App uses a separate
+native special workspace. The existing scratchpad is independent.
+
+If the app's desktop entry does not identify its window, open the app and
+choose its window in the editor. Identification uses the original class or
+app ID, not the launcher label; an optional original title can distinguish
+windows with a shared class. Automatic routing applies to new windows from any
+launcher. You can turn it off, start the app hidden at login, or choose a
+centred floating window.
+
+Prism reports occupied shortcuts before saving. A manual binding takes
+precedence and is not overwritten. When Prism offers to replace a managed
+shortcut, it suspends rather than deletes it. Disabling or removing the
+Quick App frees the shortcut and returns its windows to the normal desktop
+without closing them. This page is available only on supported Hyprland
+sessions.
+
 ## Add a window rule
 
 This makes mpv open floating:

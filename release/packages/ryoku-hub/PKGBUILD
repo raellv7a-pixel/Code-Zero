@@ -9,7 +9,7 @@
 # builds with no network regardless of whatever GOFLAGS makepkg picked up.
 pkgname=ryoku-hub
 pkgver=${RYOKU_PKGVER:-0.1.0}
-pkgrel=1
+pkgrel=2
 epoch=1
 pkgdesc="Ryoku Hub backend: keybind legend and config service"
 arch=('x86_64')

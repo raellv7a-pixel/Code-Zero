@@ -12,7 +12,7 @@ usage() {
   cat <<'EOF'
 Usage: publish-style-x.sh [--publish [--reuse DIR]] COMMIT NOTES_FILE
 
-Build and sign the native-architecture pilot and any pinned ryoku-shell companion.
+Build and sign the native pilot and any packages pinned for the selected release.
 Without --publish this only produces local artifacts. Use --publish --reuse
 with the printed artifact directory to publish or retry without rebuilding.
 
@@ -111,7 +111,8 @@ if [[ -n $reuse ]]; then
   old_packages=("$reuse/$package-"*.pkg.tar.zst)
   (( ${#old_packages[@]} == 1 )) || die "expected one $package package in $reuse"
   for asset in "${old_packages[0]}" "${old_packages[0]}.sig" "$reuse/code-zero.asc" \
-    "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes}-*.pkg.tar.zst "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes}-*.pkg.tar.zst.sig; do
+    "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes,ryoku-hub,ryoku-desktop-hyprland}-*.pkg.tar.zst \
+    "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes,ryoku-hub,ryoku-desktop-hyprland}-*.pkg.tar.zst.sig; do
     [[ -f $asset ]] || die "missing artifact: $asset"
     cp -- "$asset" "$scratch/assets/"
   done
@@ -169,22 +170,25 @@ awk -F ' = ' -v name="$package" -v version="$version" -v arch="$package_arch" '
     END { exit (bad || names != 1 || versions != 1 || arches != 1) }
 ' "$scratch/pkginfo" || die 'package metadata does not match the release filename'
 
-# A release may add independently upgradable apps without rebuilding the shell
-# prerequisite. The plan is read from the selected commit, never the worktree.
+# Additional packages are pinned in the selected commit. Keep desktop
+# components separate in the manifest so pre-Quick Apps helpers can bootstrap.
 app_plan=$(git -C "$root" show "$revision:release/repo/style-x-pilot/$version.apps.tsv" 2>/dev/null || true)
 app_assets=()
 app_packages='{}'
+component_packages='{}'
 while read -r app app_version extra; do
   [[ -n $app ]] || continue
+  group=app_packages
   case $app in
     ryoku-rashin) recipe=release/packages/ryoku-rashin ;;
     ryotunes) recipe=release/repo/style-x-music ;;
+    ryoku-hub|ryoku-desktop-hyprland) recipe=release/packages/$app; group=component_packages ;;
     *) die "unsupported Style-X app: $app" ;;
   esac
   [[ $package_arch == x86_64 && -z $extra && $app_version =~ ^1:([0-9]+(\.[0-9]+)+(\.[A-Za-z0-9]+)*)-[0-9]+$ ]] ||
     die "invalid version or architecture for $app"
   app_pkgver=${BASH_REMATCH[1]}
-  jq -e --arg app "$app" 'has($app) | not' <<< "$app_packages" >/dev/null || die "duplicate app: $app"
+  jq -e --arg app "$app" 'has($app) | not' <<< "${!group}" >/dev/null || die "duplicate package: $app"
   app_name=$app-${app_version#*:}-$package_arch.pkg.tar.zst
   app_pkg=$scratch/assets/$app_name
   if [[ -z $reuse ]]; then
@@ -208,9 +212,9 @@ while read -r app app_version extra; do
     END { exit (bad || names != 1 || versions != 1 || arches != 1) }
   ' "$scratch/app-pkginfo" || die "$app package metadata does not match the release"
   app_hash=$(sha256sum < "$app_pkg")
-  app_packages=$(jq -c --arg app "$app" --arg name "$app_name" --arg version "$app_version" \
+  printf -v "$group" '%s' "$(jq -c --arg app "$app" --arg name "$app_name" --arg version "$app_version" \
     --arg sha256 "${app_hash%% *}" --argjson size "$(stat -c '%s' -- "$app_pkg")" \
-    '. + {($app):{$name,$version,$sha256,$size}}' <<< "$app_packages")
+    '. + {($app):{$name,$version,$sha256,$size}}' <<< "${!group}")"
   app_assets+=("$app_pkg" "$app_pkg.sig")
 done <<< "$app_plan"
 
@@ -261,10 +265,11 @@ pkg_size=$(stat -c '%s' -- "$pkg")
 jq -cnS --arg package "$package" --arg version "$version" --arg tag "$tag" \
   --arg revision "$revision" --rawfile notes "$scratch/notes" --arg arch "$package_arch" \
   --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" \
-  --argjson companion "$companion" --argjson apps "$app_packages" \
+  --argjson companion "$companion" --argjson apps "$app_packages" --argjson components "$component_packages" \
   '{schema:1, $package, $version, $tag, $revision, $notes, assets:{($arch):{$name, $sha256, $size}}}
     | if $companion == null then . else . + {companion:{($arch):$companion}} end
-    | if $apps == {} then . else . + {apps:{($arch):$apps}} end' \
+    | if $apps == {} then . else . + {apps:{($arch):$apps}} end
+    | if $components == {} then . else . + {components:{($arch):$components}} end' \
   > "$scratch/manifest.json"
 manifest=$scratch/assets/code-zero.asc
 if [[ -z $reuse ]]; then

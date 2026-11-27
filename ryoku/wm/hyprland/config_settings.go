@@ -89,11 +89,15 @@ func genLua(o Overrides, follow bool) string {
 	if ub := genUnbinds(o); ub != "" {
 		b.WriteString(ub)
 	}
-	for _, k := range o.Keybinds {
+	for i, k := range o.Keybinds {
+		if o.quickPlan.custom[i] {
+			continue
+		}
 		if kb := genKeybind(k); kb != "" {
 			b.WriteString(kb)
 		}
 	}
+	b.WriteString(genQuickApps(o.quickPlan.apps))
 	if pl := genPlugins(o); pl != "" {
 		b.WriteString(pl)
 	}
@@ -709,7 +713,6 @@ func fullConfigLua(o Overrides, follow bool) string {
 		fmt.Sprintf("numlock_by_default = %t", in.NumlockByDefault),
 		fmt.Sprintf("follow_mouse = %d", in.FollowMouse),
 		fmt.Sprintf("sensitivity = %s", luaNum(in.Sensitivity)),
-		fmt.Sprintf("accel_profile = %s", luaStr(in.AccelProfile)),
 		fmt.Sprintf("left_handed = %t", in.LeftHanded),
 		fmt.Sprintf("natural_scroll = %t", in.MouseNaturalScroll),
 		fmt.Sprintf("scroll_factor = %s", luaNum(in.MouseScrollFactor)),
@@ -719,6 +722,11 @@ func fullConfigLua(o Overrides, follow bool) string {
 			"clickfinger_behavior = %t, middle_button_emulation = %t, scroll_factor = %s, disable_while_typing = %t }",
 			in.NaturalScroll, in.TapToClick, in.TapAndDrag,
 			in.Clickfinger, in.MiddleEmulation, luaNum(in.TouchScrollFactor), in.DisableWhileTyping),
+	}
+	// The empty value means libinput's device default, not a valid Lua
+	// accel_profile. Selecting it takes effect on Save or Discard's reload.
+	if in.AccelProfile != "" {
+		input = append(input, fmt.Sprintf("accel_profile = %s", luaStr(in.AccelProfile)))
 	}
 	return "hl.config({\n" +
 		"  general = { " + strings.Join(general, ", ") + " },\n" +

@@ -64,7 +64,7 @@ require("modules.ryoshot")
 require("modules.window_rules")
 hl.monitor({ output = "WAYLAND-1", mode = "preferred", position = "0x0", scale = 1 })
 hl.config({ xwayland = { enabled = false } })
-for _, name in ipairs({ "monitors", "settings" }) do
+for _, name in ipairs({ "monitors", "settings", "user" }) do
     if package.searchpath(name, package.path) then
         require(name)
     end
@@ -584,7 +584,7 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
             (pipewire / "90-desktop-lab.conf").write_text(LAB_PIPEWIRE_CONFIG)
         else:
             (hypr / "modules").mkdir(exist_ok=True)
-            for name in ("binds.lua", "rebind.lua", "record.lua"):
+            for name in ("binds.lua", "rebind.lua", "record.lua", "quick_apps.lua"):
                 shutil.copyfile(modules / name, hypr / "modules" / name)
         (run / "home/bus.conf").write_text(BUS_CONFIG)
         CURRENT.write_text(run.name + "\n")

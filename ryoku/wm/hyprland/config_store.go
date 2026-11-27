@@ -349,6 +349,7 @@ type Overrides struct {
 	WindowRules    []WindowRule      `json:"windowRules"`
 	Autostart      []Autostart       `json:"autostart"`
 	Keybinds       []Keybind         `json:"keybinds"`
+	QuickApps      []quickApp        `json:"quickApps"`
 	Anim           Anim              `json:"anim"`
 	LayerRules     []LayerRule       `json:"layerRules"`
 	AppOverrides   []AppOverride     `json:"appOverrides"`
@@ -369,6 +370,7 @@ type Overrides struct {
 	// inputSaved: the store carries an explicit input section, so genConfig pins
 	// the kb_* keys unconditionally (keyboard.lua loads earlier and would win).
 	inputSaved bool
+	quickPlan quickAppPlan
 }
 
 // defaultOverrides mirrors the shipped Hyprland modules so a diff against it
@@ -418,6 +420,7 @@ func defaultOverrides() Overrides {
 		WindowRules:    []WindowRule{},
 		Autostart:      []Autostart{},
 		Keybinds:       []Keybind{},
+		QuickApps:      []quickApp{},
 		Anim:           Anim{Items: []AnimItem{}, Curves: []AnimCurve{}},
 		LayerRules:     []LayerRule{},
 		AppOverrides:   []AppOverride{},
@@ -447,6 +450,7 @@ var wmHyprlandFields = map[string]bool{
 	"layerRules":     true,
 	"plugins":        true,
 	"settingsWindow": true,
+	"quickApps":      true,
 }
 
 // neutralStore is desktop.json on disk: { "desktop": {...}, "wm": { "hyprland":
@@ -475,6 +479,8 @@ func loadStore(path string) Overrides {
 	for k, v := range ns.WM.Hyprland {
 		flat[k] = v
 	}
+	// Only the separate authoritative Quick Apps reader consumes this field.
+	delete(flat, "quickApps")
 	if v, ok := flat["input"]; ok && len(v) > 0 && string(v) != "null" {
 		o.inputSaved = true
 	}

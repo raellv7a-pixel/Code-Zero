@@ -15,8 +15,9 @@ import tempfile
 ORIGIN = "https://github.com/raellv7a-pixel/Code-Zero/releases"
 PACKAGE = "ryoku-style-x-pilot"
 APPS = {"ryoku-rashin": "X-IA", "ryotunes": "X-Music"}
+COMPONENTS = {"ryoku-hub": "Ryoku Hub", "ryoku-desktop-hyprland": "Hyprland"}
 APP_VERSION = re.compile(r"1:[0-9]+(?:\.[0-9]+)+(?:\.[A-Za-z0-9]+)*-[0-9]+\Z")
-PACKAGE_NAMES = {PACKAGE, *APPS}
+PACKAGE_NAMES = {PACKAGE, *APPS, *COMPONENTS}
 KEYRING = "/usr/share/code-zero/release.gpg"
 SIGNER = "E8837C21F19B66BCBE2101CB4953581BDC44A140"
 ARCHES = {"x86_64", "aarch64"}
@@ -87,19 +88,20 @@ def read_release(directory, signed_path):
                 or not matches(DIGEST, asset.get("sha256")) \
                 or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
             raise UpdateError("Pacote da release inválido.")
-    apps = manifest.get("apps", {})
-    if not isinstance(apps, dict) or apps.keys() - assets.keys():
-        raise UpdateError("Lista de aplicativos da release inválida.")
-    for arch, entries in apps.items():
-        if not isinstance(entries, dict) or not entries or entries.keys() - APPS.keys():
-            raise UpdateError("Lista de aplicativos da release inválida.")
-        for package, asset in entries.items():
-            app_version = asset.get("version") if isinstance(asset, dict) else None
-            if not matches(APP_VERSION, app_version) \
-                    or asset.get("name") != f"{package}-{app_version.split(':', 1)[1]}-{arch}.pkg.tar.zst" \
-                    or not matches(DIGEST, asset.get("sha256")) \
-                    or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
-                raise UpdateError("Pacote de aplicativo inválido.")
+    for field, allowed in (("apps", APPS), ("components", COMPONENTS)):
+        packages = manifest.get(field, {})
+        if not isinstance(packages, dict) or packages.keys() - assets.keys():
+            raise UpdateError("Lista de pacotes adicionais da release inválida.")
+        for arch, entries in packages.items():
+            if not isinstance(entries, dict) or not entries or entries.keys() - allowed.keys():
+                raise UpdateError("Lista de pacotes adicionais da release inválida.")
+            for package, asset in entries.items():
+                extra_version = asset.get("version") if isinstance(asset, dict) else None
+                if not matches(APP_VERSION, extra_version) \
+                        or asset.get("name") != f"{package}-{extra_version.split(':', 1)[1]}-{arch}.pkg.tar.zst" \
+                        or not matches(DIGEST, asset.get("sha256")) \
+                        or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
+                    raise UpdateError("Pacote adicional da release inválido.")
     return manifest
 
 
@@ -128,9 +130,10 @@ def pending_packages(release, arch, installed):
     pending = {}
     if newer(version, current):
         pending[PACKAGE] = dict(base, version=version)
-    for package, asset in release.get("apps", {}).get(arch, {}).items():
-        if package in installed and newer(asset["version"], installed[package]):
-            pending[package] = asset
+    for field in ("apps", "components"):
+        for package, asset in release.get(field, {}).get(arch, {}).items():
+            if package in installed and newer(asset["version"], installed[package]):
+                pending[package] = asset
     return pending
 
 
@@ -147,7 +150,8 @@ def check(directory):
         state = "unsupported"
     print(json.dumps({"state": state, "installed": installed[PACKAGE], "version": version,
                       "tag": release["tag"], "notes": release["notes"], "digest": sha256(signed),
-                      "pilotPending": PACKAGE in pending, "apps": [APPS[p] for p in pending if p in APPS]}))
+                      "pilotPending": PACKAGE in pending, "apps": [APPS[p] for p in pending if p in APPS],
+                      "components": [COMPONENTS[p] for p in pending if p in COMPONENTS]}))
 
 
 def install(directory, tag, digest):

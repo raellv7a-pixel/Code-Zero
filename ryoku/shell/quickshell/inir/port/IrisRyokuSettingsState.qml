@@ -33,6 +33,7 @@ Singleton {
         phone: ["connections", "Phone"],
         lockscreen: ["lock"],
         keybinds: ["shortcuts"],
+        "quick-apps": ["quickApps"],
         "custom-shortcuts": ["shortcuts", "Custom shortcuts"],
         "bar-studio": ["bar"],
         subshells: ["shellStyles", "Subshells"],
@@ -100,6 +101,7 @@ Singleton {
                 IrisDisplaySettings.refresh();
                 IrisWallpaperSettings.refresh();
                 IrisShortcutSettings.refresh();
+                IrisQuickAppsSettings.refresh();
                 root.refreshPage();
             } else {
                 IrisShortcutSettings.editing = "";

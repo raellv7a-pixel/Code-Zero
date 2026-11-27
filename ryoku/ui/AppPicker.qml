@@ -1,20 +1,18 @@
 import QtQuick
 import QtQuick.Controls
-import "Singletons"
 import Ryoku.Ui.Singletons
 
-// Modal command picker: a filterable list of installed applications (each app's
-// name plus the command it launches -- an executable cheatsheet) and a free-text
-// field for any command. Data-driven: the caller supplies `apps` as [{name,cmd}],
-// so this carries no platform dependency and is reused for app-role launchers and
-// custom Run-command binds. Emits picked(cmd) on a list tap, a custom command, or
-// Enter; dismissed() on Escape.
+// Caller-supplied application list. Command mode also accepts free text;
+// desktop mode emits the selected desktop ID and never offers command entry.
 Rectangle {
     id: pick
 
     property string title: I18n.tr("App")
-    property var apps: []          // [{ name, cmd }] installed apps, caller-supplied
-    property string current: ""    // current command, highlighted in the list
+    property string filterPlaceholder: I18n.tr("Filter apps\u2026")
+    property bool motionEnabled: true
+    property var apps: []          // [{ name, cmd }] or [{ name, desktopId, iconSource }]
+    property string current: ""    // current command or desktop ID
+    property bool desktopMode: false
     signal picked(string cmd)
     signal dismissed()
 
@@ -25,7 +23,9 @@ Rectangle {
     border.width: Tokens.border
     border.color: Tokens.lineStrong
 
-    function open() { q.text = ""; q.forceActiveFocus(); }
+    function open() { q.text = ""; listF.currentIndex = 0; q.forceActiveFocus(); }
+
+    function appValue(app): string { return String((pick.desktopMode ? app.desktopId : app.cmd) ?? "") }
 
     readonly property var shown: {
         var f = ("" + q.text).toLowerCase().trim();
@@ -33,21 +33,26 @@ Rectangle {
             return pick.apps || [];
         return (pick.apps || []).filter(function (a) {
             return ("" + a.name).toLowerCase().indexOf(f) >= 0
-                || ("" + a.cmd).toLowerCase().indexOf(f) >= 0;
+                || pick.appValue(a).toLowerCase().indexOf(f) >= 0;
         });
     }
 
     // header: title + match count.
-    Row {
+    Item {
         id: hdr
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: Tokens.s3 }
+        height: Math.max(headerLabel.implicitHeight, headerCount.implicitHeight)
         Text {
+            id: headerLabel
+            anchors { left: parent.left; right: headerCount.left; rightMargin: Tokens.s2; verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
             text: pick.title.toUpperCase(); color: Tokens.ink
             font.family: Tokens.ui; font.pixelSize: 10; font.weight: Font.Medium
             font.letterSpacing: Tokens.trackLabel
         }
-        Item { width: parent.width - 240; height: 1 }
         Text {
+            id: headerCount
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             text: pick.shown.length + " / " + (pick.apps ? pick.apps.length : 0)
             color: Tokens.inkFaint; font.family: Tokens.mono; font.pixelSize: 9
         }
@@ -67,11 +72,25 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
             color: Tokens.ink; font.family: Tokens.ui; font.pixelSize: 12
             selectByMouse: true
-            Keys.onReturnPressed: if (pick.shown.length) pick.picked(pick.shown[0].cmd)
+            onTextChanged: listF.currentIndex = 0
+            Keys.onUpPressed: event => {
+                event.accepted = pick.desktopMode;
+                if (event.accepted) listF.currentIndex = Math.max(0, listF.currentIndex - 1);
+            }
+            Keys.onDownPressed: event => {
+                event.accepted = pick.desktopMode;
+                if (event.accepted) listF.currentIndex = Math.min(listF.count - 1, listF.currentIndex + 1);
+            }
+            Keys.onReturnPressed: {
+                const entries = pick.shown;
+                if (!entries.length) return;
+                const index = pick.desktopMode ? Math.max(0, Math.min(listF.currentIndex, entries.length - 1)) : 0;
+                pick.picked(pick.appValue(entries[index]));
+            }
             Keys.onEscapePressed: pick.dismissed()
             Text {
                 anchors.fill: parent; visible: q.text === ""
-                text: I18n.tr("Filter apps\u2026"); color: Tokens.inkMuted; font: q.font
+                text: pick.filterPlaceholder; color: Tokens.inkMuted; font: q.font
                 verticalAlignment: Text.AlignVCenter
             }
         }
@@ -82,6 +101,7 @@ Rectangle {
         id: custom
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         anchors.leftMargin: Tokens.s3; anchors.rightMargin: Tokens.s3; anchors.bottomMargin: Tokens.s3
+        visible: !pick.desktopMode
         height: 30; color: "transparent"; radius: Tokens.radius
         border.width: cq.activeFocus ? 2 : Tokens.border
         border.color: cq.activeFocus ? Tokens.ink : Tokens.line
@@ -101,53 +121,60 @@ Rectangle {
         }
     }
 
-    // the app list: name over the command it inserts.
-    Flickable {
+    // Keep the picker responsive for long desktop-entry catalogs.
+    ListView {
         id: listF
-        anchors { left: parent.left; right: parent.right; top: filt.bottom; bottom: custom.top }
+        anchors { left: parent.left; right: parent.right; top: filt.bottom }
+        anchors.bottom: pick.desktopMode ? parent.bottom : custom.top
         anchors.leftMargin: Tokens.s3; anchors.rightMargin: Tokens.s3
         anchors.topMargin: Tokens.s2; anchors.bottomMargin: Tokens.s2
-        contentWidth: width; contentHeight: lc.height; clip: true
+        clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 3; color: Tokens.line } }
-        Column {
-            id: lc
-            width: listF.width
-            Repeater {
-                model: pick.shown
-                delegate: Rectangle {
-                    id: appRow
-                    required property var modelData
-                    readonly property bool sel: pick.current === appRow.modelData.cmd
-                    width: lc.width; height: 34
-                    color: arh.hovered ? Tokens.bone : "transparent"
-                    Behavior on color { ColorAnimation { duration: 70 } }
-                    Column {
-                        anchors { left: parent.left; leftMargin: 8; right: selMark.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                        spacing: 1
-                        Text {
-                            width: parent.width
-                            text: appRow.modelData.name
-                            color: arh.hovered ? Tokens.inkOnBone : (appRow.sel ? Tokens.ink : Tokens.inkDim)
-                            font.family: Tokens.ui; font.pixelSize: 12; elide: Text.ElideRight
-                        }
-                        Text {
-                            width: parent.width
-                            text: appRow.modelData.cmd
-                            color: arh.hovered ? Tokens.inkOnBone : Tokens.inkFaint
-                            font.family: Tokens.mono; font.pixelSize: 9; elide: Text.ElideRight
-                        }
-                    }
-                    Text {
-                        id: selMark
-                        anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                        visible: appRow.sel
-                        text: "\u25CF"; color: arh.hovered ? Tokens.inkOnBone : Tokens.ink; font.pixelSize: 7
-                    }
-                    HoverHandler { id: arh; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: pick.picked(appRow.modelData.cmd) }
+        model: pick.shown
+        delegate: Rectangle {
+            id: appRow
+            required property var modelData
+            readonly property bool sel: pick.current === pick.appValue(appRow.modelData)
+            readonly property bool highlighted: arh.hovered || (pick.desktopMode && appRow.ListView.isCurrentItem)
+            width: listF.width; height: 34
+            color: highlighted ? Tokens.bone : "transparent"
+            Behavior on color { ColorAnimation { duration: pick.motionEnabled ? 70 : 0 } }
+            Image {
+                id: appIcon
+                anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                width: visible ? 22 : 0
+                height: width
+                visible: pick.desktopMode
+                source: pick.desktopMode ? appRow.modelData.iconSource : ""
+                sourceSize.width: 22
+                sourceSize.height: 22
+                fillMode: Image.PreserveAspectFit
+            }
+            Column {
+                anchors { left: appIcon.right; leftMargin: appIcon.visible ? 8 : 0; right: selMark.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                spacing: 1
+                Text {
+                    width: parent.width
+                    text: appRow.modelData.name
+                    color: appRow.highlighted ? Tokens.inkOnBone : (appRow.sel ? Tokens.ink : Tokens.inkDim)
+                    font.family: Tokens.ui; font.pixelSize: 12; elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    text: pick.appValue(appRow.modelData)
+                    color: appRow.highlighted ? Tokens.inkOnBone : Tokens.inkFaint
+                    font.family: Tokens.mono; font.pixelSize: 9; elide: Text.ElideRight
                 }
             }
+            Text {
+                id: selMark
+                anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                visible: appRow.sel
+                text: "\u25CF"; color: appRow.highlighted ? Tokens.inkOnBone : Tokens.ink; font.pixelSize: 7
+            }
+            HoverHandler { id: arh; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: pick.picked(pick.appValue(appRow.modelData)) }
         }
     }
 }

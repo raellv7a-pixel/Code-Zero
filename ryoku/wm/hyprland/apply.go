@@ -51,6 +51,21 @@ func runApply(args []string) error {
 		return enc.Encode(rep)
 	}
 
+	apps, err := readQuickApps(storePath)
+	if err != nil {
+		return err
+	}
+	if len(apps) != 0 {
+		bindings := quickBindings(hyprModulesDir(), o)
+		var registered []liveQuickBind
+		if live() {
+			registered, err = registeredQuickBinds()
+			if err != nil {
+				return err
+			}
+		}
+		o.quickPlan = planQuickApps(apps, bindings, registered)
+	}
 	follow := borderFollowsPalette(o)
 	if err := writeOverlayLua("settings.lua", []byte(genLua(o, follow))); err != nil {
 		return err

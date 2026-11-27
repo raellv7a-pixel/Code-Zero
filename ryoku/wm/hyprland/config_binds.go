@@ -34,9 +34,19 @@ func genKeybind(k Keybind) string {
 	default:
 		return ""
 	}
+	var opts string
+	if k.Release {
+		opts = "release = true"
+	}
+	if description := customQuickDescription(k); description != "" {
+		if opts != "" {
+			opts += ", "
+		}
+		opts += "description = " + luaStr(description)
+	}
 	bind := func(keys string) string {
-		if k.Release {
-			return fmt.Sprintf("hl.bind(%s, %s, { release = true })\n", luaStr(keys), dsp)
+		if opts != "" {
+			return fmt.Sprintf("hl.bind(%s, %s, { %s })\n", luaStr(keys), dsp, opts)
 		}
 		return fmt.Sprintf("hl.bind(%s, %s)\n", luaStr(keys), dsp)
 	}
@@ -68,7 +78,7 @@ func genUnbinds(o Overrides) string {
 // renderRebinds is the K() lookup binds.lua consults: one [default chord] =
 // chosen chord per rebind or false for a switched-off bind. Always a full table
 // so clearing the last override leaves no stale entry behind.
-func renderRebinds(o Overrides) []byte {
+func rebindEntries(o Overrides) map[string]string {
 	entries := make(map[string]string, len(o.KeybindRebinds)+len(o.KeybindDisabled))
 	rebindKeys := make([]string, 0, len(o.KeybindRebinds))
 	for k := range o.KeybindRebinds {
@@ -130,6 +140,14 @@ func renderRebinds(o Overrides) []byte {
 		if b.Missing(hasProgram) != "" {
 			entries[b.Chord] = ""
 		}
+	}
+	return entries
+}
+
+func renderRebinds(o Overrides) []byte {
+	entries := rebindEntries(o)
+	for _, from := range o.quickPlan.builtin {
+		entries[from] = ""
 	}
 
 	keys := make([]string, 0, len(entries))

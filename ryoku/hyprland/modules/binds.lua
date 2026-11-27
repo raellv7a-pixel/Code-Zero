@@ -116,14 +116,20 @@ hl.bind(K(mod .. " + CTRL + ALT + Right"),  hl.dsp.workspace.move({ monitor = "r
 hl.bind(K(mod .. " + CTRL + ALT + Up"),     hl.dsp.workspace.move({ monitor = "u" })) -- Send workspace to screen up
 hl.bind(K(mod .. " + CTRL + ALT + Down"),   hl.dsp.workspace.move({ monitor = "d" })) -- Send workspace to screen down
 
+-- The provider can prove these exact commands are still registered before
+-- offering to temporarily replace one. Other shortcuts are not opted in.
+local function owned_exec(command)
+    return hl.dsp.exec_cmd(command), { description = "Ryoku built-in exec: " .. command }
+end
+
 -- Apps
-hl.bind(K(mod .. " + Return"),    hl.dsp.exec_cmd("ryoku-app terminal"))           -- terminal
-hl.bind(K(mod .. " + E"),         hl.dsp.exec_cmd("ryoku-app files"))              -- file manager
-hl.bind(K(mod .. " + B"),         hl.dsp.exec_cmd("ryoku-app browser"))            -- browser
-hl.bind(K(mod .. " + N"),         hl.dsp.exec_cmd("ryoku-app editor"))             -- editor
-hl.bind(K(mod .. " + O"),         hl.dsp.exec_cmd("ryoku-app notes"))              -- notes
-hl.bind(K(mod .. " + ALT + E"),   hl.dsp.exec_cmd("kitty -e yazi"))               -- yazi file manager
-hl.bind(K(mod .. " + J"),         hl.dsp.exec_cmd("ryotunes"))                     -- open Ryotunes (single-instance: a second press focuses it)
+hl.bind(K(mod .. " + Return"),    owned_exec("ryoku-app terminal"))               -- terminal
+hl.bind(K(mod .. " + E"),         owned_exec("ryoku-app files"))                  -- file manager
+hl.bind(K(mod .. " + B"),         owned_exec("ryoku-app browser"))                -- browser
+hl.bind(K(mod .. " + N"),         owned_exec("ryoku-app editor"))                 -- editor
+hl.bind(K(mod .. " + O"),         owned_exec("ryoku-app notes"))                  -- notes
+hl.bind(K(mod .. " + ALT + E"),   owned_exec("kitty -e yazi"))                    -- yazi file manager
+hl.bind(K(mod .. " + J"),         owned_exec("ryotunes"))                         -- open X-Music (single-instance: a second press focuses it)
 
 -- Shell surfaces and tools
 hl.bind(K(mod .. " + Space"),     hl.dsp.global("ryoku:launcher"))                 -- open the app launcher

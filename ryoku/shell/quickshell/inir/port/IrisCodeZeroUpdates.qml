@@ -20,6 +20,7 @@ Singleton {
     property string installError: ""
     property string appliedVersion: ""
     property bool appsApplied: false
+    property bool componentsApplied: false
     property string lastNotifiedTag: ""
     property real lastCheckedAt: 0
 
@@ -33,17 +34,29 @@ Singleton {
     readonly property string statusText: {
         if (operation === "install") return Translation.tr("Installing Style-X…");
         if (operation === "check" || !probeDone) return Translation.tr("Checking for Style-X updates…");
+        if (componentsApplied) {
+            const instruction = Translation.tr("Components installed. Apply the desktop configuration: %1")
+                .arg("ryoku materialize && ryoku wm act config.reload && ryoku-shell reload");
+            const restart = appliedVersion ? Translation.tr("Style-X %1 was installed. Restart the shell to use it.").arg(appliedVersion) + "\n" : "";
+            return restart + (appsApplied ? instruction + "\n" + Translation.tr("See the release notes to restart updated apps.") : instruction);
+        }
         if (appliedVersion) return Translation.tr("Style-X %1 was installed. Restart the shell to use it.").arg(appliedVersion);
         if (appsApplied) return Translation.tr("Apps updated. Reopen X-Music and restart the X-IA service before reopening X-IA.");
         if (installError) return installError;
         if (checkError) return checkError;
         if (!helperPresent) return Translation.tr("The Style-X update helper is not installed.");
         if (release?.state === "unsupported") return Translation.tr("The signed release channel does not support this installation.");
-        if (available && release.pilotPending === false && release.apps?.length)
-            return Translation.tr("App updates available: %1").arg(release.apps.join(" · "));
+        if (available && release.pilotPending === false && (release.apps?.length || release.components?.length))
+            return root.extraUpdatesText();
         if (available) return Translation.tr("Installed: %1 · Available: %2").arg(release.installed).arg(release.version);
         if (release?.state === "current") return Translation.tr("Style-X %1 is up to date.").arg(release.installed);
         return Translation.tr("No update check yet.");
+    }
+
+    function extraUpdatesText(): string {
+        if (root.release?.components?.length)
+            return Translation.tr("Component updates available: %1").arg(root.release.components.concat(root.release.apps ?? []).join(" · "));
+        return Translation.tr("App updates available: %1").arg((root.release?.apps ?? []).join(" · "));
     }
 
     onCheckEveryChanged: Qt.callLater(root.schedule)
@@ -70,8 +83,11 @@ Singleton {
 
     function beginCheck(manual: bool): void {
         if (root.busy || !root.helperPresent || root.appliedVersion) return;
-        if (manual) root.installError = "";
-        root.appsApplied = false;
+        if (manual) {
+            root.installError = "";
+            root.appsApplied = false;
+            root.componentsApplied = false;
+        }
         root.checkError = "";
         periodic.stop();
         root.operation = "check";
@@ -110,9 +126,11 @@ Singleton {
                 root.checkError = Translation.tr("Could not check for Style-X updates.") + (error ? "\n" + error : "");
         } else if (root.operation === "install") {
             if (normal && code === 0) {
+                root.componentsApplied = Boolean(root.release.components?.length);
+                root.appsApplied = Boolean(root.release.apps?.length);
                 if (root.release.pilotPending !== false)
                     root.appliedVersion = root.release.version;
-                else
+                else if (!root.componentsApplied)
                     root.appsApplied = true;
                 root.release = null;
             } else if (normal && code === 126) {
@@ -147,8 +165,8 @@ Singleton {
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);
         const excerpt = chars.length > 320 ? chars.slice(0, 320).join("") + "…" : notes;
-        const title = root.release.pilotPending === false && root.release.apps?.length
-            ? Translation.tr("App updates available: %1").arg(root.release.apps.join(" · "))
+        const title = root.release.pilotPending === false && (root.release.apps?.length || root.release.components?.length)
+            ? root.extraUpdatesText()
             : Translation.tr("Style-X %1 is available").arg(root.release.version);
         const action = Translation.tr("Open Prism Updates");
         root.lastNotifiedTag = root.release.tag;

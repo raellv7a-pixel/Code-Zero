@@ -140,6 +140,8 @@ install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,
 install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"IrisQuickApps{Settings,Page}.qml "$payload/ryokuPort/"
+install -m 644 -- "$root/ryoku/ui/AppPicker.qml" "$payload/ryokuPort/IrisAppPicker.qml"
 install -m 644 -- "$port/"IrisNetwork{Settings,Wifi,Bluetooth,Hotspot,Phone,IpEditor,Secret,Import,Vpn}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{ProfileSettings,ProfileTransfer,ImportSettings,RashinSettings,FastfetchSettings,FastfetchEmblems,FastfetchModules,FastfetchPreview,StoreSettings}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"{PrismOrganization.js,IrisDisplayTransaction.qml} "$payload/ryokuPort/"
@@ -200,6 +202,9 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton IrisShortcutSettings 1.0 IrisShortcutSettings.qml' \
   'IrisShortcutCapture 1.0 IrisShortcutCapture.qml' \
   'IrisShortcutBinding 1.0 IrisShortcutBinding.qml' \
+  'singleton IrisQuickAppsSettings 1.0 IrisQuickAppsSettings.qml' \
+  'IrisQuickAppsPage 1.0 IrisQuickAppsPage.qml' \
+  'IrisAppPicker 1.0 IrisAppPicker.qml' \
   'singleton IrisUpdateSettings 1.0 IrisUpdateSettings.qml' \
   'singleton IrisCodeZeroUpdates 1.0 IrisCodeZeroUpdates.qml' \
   'singleton IrisLockSettings 1.0 IrisLockSettings.qml' \
@@ -1086,10 +1091,11 @@ patch("prism/model/PrismModel.qml", [
      'lead: ["ryoku.record.audioMode", "regionSelector.annotation.useSatty"]'),
     ('lead: ["light.night.colorTemperature"]', 'lead: ["ryoku.display.night.temperature"]'),
     ('view: "IrisShortcutsPage.qml", ', ""),
-    ('{ id: "movement", groups: ["Movement"] }', '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] }'),
+    ('{ id: "movement", groups: ["Movement"] }',
+     '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] },\n            { id: "appoverrides", groups: ["App overrides"] }'),
     ('groups: ["Mouse", "Trackpad", "Pointer", "Hot corners"]', 'groups: ["Mouse", "Trackpad", "Pointer", "Hot corners", "Touch gestures"]'),
     ("        for (const section of IrisOptions.sections) {",
-     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage])) {"),
+     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page])) {\n            if (section.available === false) continue"),
     ("        let designPlaced = false\n", ""),
     ('''        for (const spec of IrisOptions.settings) {''', '''        const own = IrisOptions.settings.filter(spec => !root.designRowOf(spec)
             && !["language.ui", "time.format"].includes(spec.path)
@@ -1103,7 +1109,7 @@ patch("prism/model/PrismModel.qml", [
             && !(spec.section === "display" && (spec.comp || ["Screen", "Colour", "Workspaces"].includes(spec.group)))
             && !IrisDesktopSettings.replaces(spec))
         for (const spec of own.concat(IrisShellSettings.rows, IrisDisplaySettings.rows, IrisDesktopSettings.rows,
-                                      IrisDesktopLists.rows, IrisShortcutSettings.rows, IrisUpdateSettings.rows,
+                                      IrisDesktopLists.rows, IrisShortcutSettings.rows, IrisQuickAppsSettings.rows, IrisUpdateSettings.rows,
                                       IrisLockSettings.rows, IrisWallpaperSettings.rows, IrisPowerSettings.rows,
                                       IrisAnimationSettings.rows, IrisRecordingSettings.rows, IrisNetworkSettings.rows,
                                       IrisDictationSettings.rows, IrisProfileSettings.rows, IrisFastfetchSettings.rows,
@@ -1765,7 +1771,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

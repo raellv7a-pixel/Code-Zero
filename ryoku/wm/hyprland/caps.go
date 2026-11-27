@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	wm "ryoku-wm"
@@ -96,14 +98,26 @@ var compositorPackages = []string{
 	"hyprsunset",
 }
 
-// The manifest is fixed, not probed: Hyprland does not gain features while
-// running, and caps is read during startup.
+// Quick Apps requires the Lua workspace methods of Hyprland 0.57.2 and
+// the session's materialized runtime module.
+func quickAppsSupported(version string) bool {
+	var major, minor, patch int
+	n, _ := fmt.Sscanf(strings.TrimPrefix(version, "v"), "%d.%d.%d", &major, &minor, &patch)
+	return n == 3 && (major > 0 || minor > 57 || minor == 57 && patch >= 2) &&
+		fileExists(filepath.Join(hyprModulesDir(), "quick_apps.lua"))
+}
+
 func runCaps() error {
+	version := probeVersion()
+	supports := capsManifest
+	if quickAppsSupported(version) {
+		supports = append(supports, wm.CapQuickApps)
+	}
 	caps := wm.Caps{
 		Name:           wm.ProviderHyprland,
-		Version:        probeVersion(),
+		Version:        version,
 		Instance:       instanceHandle(),
-		Supports:       capsManifest,
+		Supports:       supports,
 		WorkspaceModel: wm.WorkspaceModelFixed,
 		ForeignAPIs:    foreignAPIs,
 		// wm.hyprland.* keys stay in the store untouched while another

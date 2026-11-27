@@ -58,6 +58,8 @@ func main() {
 		err = runBinds(os.Args[2:])
 	case "environment":
 		err = runEnvironment(os.Args[2:])
+	case "quick-apps":
+		err = runQuickApps(os.Args[2:])
 	case "plugins":
 		// Separate from act because plugins are a subsystem with list and
 		// rebuild semantics; folding them in would make act a passthrough.
@@ -90,6 +92,7 @@ func usage() {
   apply <store>    write the compositor config from the neutral store
   outputs <file>   apply an output layout from the neutral display store
   environment <pid> export this provider's session handle (NUL-delimited)
+  quick-apps      inspect | prepare | finish | reconcile
   plugins <verb>   list | rebuild [--stale]
 
 Consumers should go through wm.Client rather than exec this directly.

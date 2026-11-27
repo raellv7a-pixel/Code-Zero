@@ -1,0 +1,14 @@
+Aplicativos rápidos no Hyprland
+
+• Em Configurações → Teclas e aplicativos → Aplicativos rápidos, escolha um app instalado e grave um atalho para abrir, mostrar ou ocultar sua janela.
+• Cada app usa um workspace especial separado. É possível encaminhar janelas abertas pelo launcher, iniciar oculto e usar uma janela flutuante centralizada.
+• Atalhos manuais mantêm prioridade. O scratchpad genérico continua independente.
+
+Como atualizar no Code-Zero x86_64 (base da 2.33.87-8 ou posterior)
+
+1. No Prism, em Configurações → Atualizações, instale a Style-X 2.33.87-10 e clique em Reiniciar shell.
+2. Na mesma tela, clique em Verificar e instale os componentes pendentes do Ryoku Hub e do Hyprland. Se X-IA ou X-Music da versão anterior estiverem pendentes, o instalador também os oferece sem instalar apps novos.
+3. Em um terminal, como seu usuário (sem sudo), execute: ryoku materialize && ryoku wm act config.reload && ryoku-shell reload
+4. Abra Configurações → Teclas e aplicativos → Aplicativos rápidos. A página exige Hyprland 0.57.2 ou posterior e não aparece antes de aplicar a configuração atualizada.
+
+Se atualizou X-Music, saia completamente do app e reabra. Se atualizou X-IA, aguarde o fim de trabalhos ativos antes de reiniciar seu serviço: systemctl --user try-restart ryoku-rashin.service
