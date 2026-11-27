@@ -147,7 +147,9 @@ Singleton {
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);
         const excerpt = chars.length > 320 ? chars.slice(0, 320).join("") + "…" : notes;
-        const title = Translation.tr("Style-X %1 is available").arg(root.release.version);
+        const title = root.release.pilotPending === false && root.release.apps?.length
+            ? Translation.tr("App updates available: %1").arg(root.release.apps.join(" · "))
+            : Translation.tr("Style-X %1 is available").arg(root.release.version);
         const action = Translation.tr("Open Prism Updates");
         root.lastNotifiedTag = root.release.tag;
         notifier.exec(["notify-send", "--app-name=Code-Zero", "--icon=system-software-update",
