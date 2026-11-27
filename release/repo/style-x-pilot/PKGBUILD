@@ -1,7 +1,7 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=5
+pkgrel=6
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64' 'aarch64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
@@ -38,6 +38,12 @@ build() {
 }
 
 package() {
+    local unreadable
+    unreadable=$(find "$srcdir/style-x" \( -type f ! -perm -004 -o -type d ! -perm -005 \) -print -quit) || return 1
+    if [[ -n $unreadable ]]; then
+        printf 'Style-X payload is not accessible to desktop users: %s\n' "$unreadable" >&2
+        return 1
+    fi
     install -d "$pkgdir/opt/ryoku"
     cp -a "$srcdir/style-x" "$pkgdir/opt/ryoku/style-x"
     install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"

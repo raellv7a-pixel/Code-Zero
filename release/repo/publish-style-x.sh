@@ -66,11 +66,13 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-checkout_revision() {
+checkout_revision() (
   [[ -e $worktree/.git ]] && return 0
+  # The outer scratch directory is private. Git's file modes must be suitable for a system package.
+  umask 022
   git -C "$root" -c core.autocrlf=false -c core.symlinks=true -c core.sparseCheckout=false \
     worktree add --detach -- "$worktree" "$revision" || die 'could not check out the selected revision'
-}
+)
 
 python3 - "$notes_file" "$scratch/notes" <<'PY' || die 'invalid release notes'
 from pathlib import Path

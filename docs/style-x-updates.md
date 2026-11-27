@@ -1,6 +1,6 @@
 # Atualizações do Style-X
 
-O [canal de releases do Code-Zero](https://github.com/raellv7a-pixel/Code-Zero/releases) distribui apenas `ryoku-style-x-pilot` para instalações do Code-Zero em Arch/CachyOS. A versão inicial do canal é `2.33.87-5` em `x86_64`.
+O [canal de releases do Code-Zero](https://github.com/raellv7a-pixel/Code-Zero/releases) distribui apenas `ryoku-style-x-pilot` para instalações do Code-Zero em Arch/CachyOS. O primeiro pacote recomendado para ativar o canal é `2.33.87-6` em `x86_64`; ele corrige permissões de arquivos do papel de parede do pacote inicial.
 
 ## Na shell
 

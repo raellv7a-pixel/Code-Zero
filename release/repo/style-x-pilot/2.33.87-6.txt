@@ -1,0 +1,5 @@
+• Papel de parede: o pacote agora instala seus componentes e shaders com permissões de leitura para o usuário da sessão.
+• Sinais vitais: temperatura real a partir dos sensores disponíveis; sem leitura, o painel não mostra 0 °C. O indicador agora se chama Temperatura.
+• Configurações: categorias mais claras e controles agrupados por tarefa no Prism.
+• Monitores: selecione, identifique e arraste as telas no mapa. A disposição nova só é mantida depois da confirmação.
+• Atualizações: aviso e instalação de versões assinadas do Code-Zero pelo Prism, sem atualizar o restante do sistema.

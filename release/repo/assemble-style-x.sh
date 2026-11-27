@@ -148,10 +148,11 @@ install -m 644 -- "$root/ryoku/hub/quickshell/Combos.js" "$payload/ryokuPort/ryo
 install -m 644 -- "$root/ryoku/hub/quickshell/barstudio/Subshells.js" "$payload/ryokuPort/ryokuSettings/lib/"
 native_wall="$root/ryoku/shell/quickshell/shell/modules/wallpaper"
 install -d -- "$payload/ryokuPort/nativeWallpaper/Singletons"
-cp -- "$native_wall/"{Wallpaper.qml,WallpaperFrame.qml,WallpaperFramedPlane.qml,Backdrop.qml,ScenePointer.qml,reveal.frag.qsb} \
+install -m 644 -- "$native_wall/"{Wallpaper.qml,WallpaperFrame.qml,WallpaperFramedPlane.qml,Backdrop.qml,ScenePointer.qml,reveal.frag.qsb} \
   "$payload/ryokuPort/nativeWallpaper/"
-cp -- "$native_wall/Singletons/"{Motion.qml,qmldir,OverviewBackdropConfig.qml} "$payload/ryokuPort/nativeWallpaper/Singletons/"
-cp -a -- "$native_wall/skwd" "$payload/ryokuPort/nativeWallpaper/"
+install -m 644 -- "$native_wall/Singletons/"{Motion.qml,qmldir,OverviewBackdropConfig.qml} "$payload/ryokuPort/nativeWallpaper/Singletons/"
+install -d -- "$payload/ryokuPort/nativeWallpaper/skwd"
+install -m 644 -- "$native_wall/skwd/"* "$payload/ryokuPort/nativeWallpaper/skwd/"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Polkit.qml" "$payload/ryokuPort/RyokuPolkit.qml"
 install -m 755 -- "$root/ryoku/wm/hyprland/style-x-launch.py" "$payload/launch"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/SessionActions.qml" "$payload/ryokuPort/RyokuSessionActions.qml"
