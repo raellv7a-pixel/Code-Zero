@@ -11,7 +11,7 @@
 # written.
 #
 #   ryoku-cmd-record start [--fullscreen|--region [--geometry WxH+X+Y]|--monitor NAME]
-#                          [--with-desktop-audio] [--with-microphone-audio] [--discord]
+#                          [--configured-audio] [--with-desktop-audio] [--with-microphone-audio] [--discord]
 #   ryoku-cmd-record stop            -> finalizes via gsr-cli, prints the saved path
 #   ryoku-cmd-record status          -> "recording" | "idle"
 #   ryoku-cmd-record pause|resume    -> gsr-cli set-paused true|false
@@ -59,7 +59,7 @@ codec_is_listed() {
 # is exactly what stock Fedora cannot encode in hardware.
 choose_available_codec() {
   local -n selected_codec="$1" selected_container="$2" selected_encoder="$3"
-  local info codecs requested="$selected_codec" candidate
+  local fallback_cpu="$4" info codecs requested="$selected_codec" candidate
   info="$(gpu-screen-recorder --info 2>/dev/null)" || info=""
   # GSR could not probe the GPU at all; its own run reports why.
   [[ $info == *section=video_codecs* ]] || return 0
@@ -92,6 +92,11 @@ choose_available_codec() {
   done
 
   if codec_is_listed "$codecs" h264_software; then
+    if [[ $fallback_cpu == no ]]; then
+      notify -u critical "Screen recording failed" "No hardware video encoder is available and CPU fallback is disabled."
+      echo "ryoku-cmd-record: no hardware video encoder and CPU fallback is disabled" >&2
+      return 1
+    fi
     selected_codec=h264
     selected_encoder=cpu
     if [[ $selected_container == webm ]]; then selected_container=mp4; fi
@@ -110,8 +115,8 @@ GSR_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/ryoku-gsr.sock"
 
 # ── Hub-owned recording settings (~/.config/ryoku/recording.json), written only
 # by the daemon (ryoku-shell record settings). This script reads them; env vars
-# still override, then this file, then the built-in default. Capture mode and
-# audio are per-recording flags, never config.
+# still override, then this file, then the built-in default. Capture mode is
+# always per-recording; the default audio mode is opt-in for start callers.
 recording_config_file() {
   printf '%s/ryoku/recording.json' "${XDG_CONFIG_HOME:-$HOME/.config}"
 }
@@ -120,7 +125,7 @@ cfg_get() {
   local key="$1" def="$2" val="" f
   f="$(recording_config_file)"
   if [[ -r $f ]] && command -v jq >/dev/null 2>&1; then
-    val="$(jq -r "$key // empty" "$f" 2>/dev/null || true)"
+    val="$(jq -r "$key | if . == null then empty else . end" "$f" 2>/dev/null || true)"
   fi
   printf '%s' "${val:-$def}"
 }
@@ -147,7 +152,7 @@ recordings_dir() {
 # muxer; every mode writes into recordings_dir with a timestamped, unique name.
 next_recording_path() {
   local dir="$1" ext="$2" name_format name path suffix=1
-  name_format="${RYOKU_RECORD_NAME_FORMAT:-recording_%Y-%m-%d_%H.%M.%S}"
+  name_format="${RYOKU_RECORD_NAME_FORMAT:-$(cfg_get '.nameFormat' 'recording_%Y-%m-%d_%H.%M.%S')}"
   name="$(date +"$name_format")"
   name="${name//\//-}"
   name="${name//$'\n'/-}"
@@ -195,10 +200,8 @@ validate_monitor_name() {
   fi
 }
 
-# ── audio intent. GSR names its own sources and mixes them; we pass the intent as
-# a single -a argument and never build a device graph. The pactl checks below only
-# record an honest activeAudioMode/audioFallback for the status file the shell
-# reads -- they never construct anything.
+# GSR accepts Pulse source names as device:<name> and mixes selectors with |.
+# Validate explicit names before passing them through its selector grammar.
 AUDIO_ARGS=()
 ACTIVE_AUDIO_MODE=none
 AUDIO_FALLBACK=false
@@ -214,21 +217,50 @@ default_source_present() {
   command -v pactl >/dev/null 2>&1 || return 1
   local src
   src="$(pactl get-default-source 2>/dev/null || true)"
-  [[ -n $src && $src != null ]]
+  [[ -n $src && $src != null && $src != *.monitor ]]
+}
+
+explicit_audio_source_present() {
+  local wanted="$1" role="$2" index name rest
+  [[ $wanted =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  case "$role:$wanted" in
+  system:*.monitor) ;;
+  microphone:*.monitor | system:*) return 1 ;;
+  esac
+  while read -r index name rest; do
+    [[ $name == "$wanted" ]] && return 0
+  done < <(pactl list short sources 2>/dev/null)
+  return 1
 }
 
 prepare_audio() {
   AUDIO_ARGS=()
   ACTIVE_AUDIO_MODE=none
   AUDIO_FALLBACK=false
-  local sink=false mic=false
-  default_sink_present && sink=true
-  default_source_present && mic=true
+  local sink="" mic="" source
+  if [[ $AUDIO_MODE == system || $AUDIO_MODE == both ]]; then
+    source="$(cfg_get '.systemAudioSource' '')"
+    if [[ -n $source ]] && explicit_audio_source_present "$source" system; then
+      sink="device:$source"
+    else
+      if [[ -n $source ]]; then AUDIO_FALLBACK=true; fi
+      if default_sink_present; then sink=default_output; fi
+    fi
+  fi
+  if [[ $AUDIO_MODE == microphone || $AUDIO_MODE == both ]]; then
+    source="$(cfg_get '.microphoneSource' '')"
+    if [[ -n $source ]] && explicit_audio_source_present "$source" microphone; then
+      mic="device:$source"
+    else
+      if [[ -n $source ]]; then AUDIO_FALLBACK=true; fi
+      if default_source_present; then mic=default_input; fi
+    fi
+  fi
   case "$AUDIO_MODE" in
   none) return 0 ;;
   system)
-    if $sink; then
-      AUDIO_ARGS=(-a default_output)
+    if [[ -n $sink ]]; then
+      AUDIO_ARGS=(-a "$sink")
       ACTIVE_AUDIO_MODE=system
     else
       AUDIO_FALLBACK=true
@@ -236,8 +268,8 @@ prepare_audio() {
     fi
     ;;
   microphone)
-    if $mic; then
-      AUDIO_ARGS=(-a default_input)
+    if [[ -n $mic ]]; then
+      AUDIO_ARGS=(-a "$mic")
       ACTIVE_AUDIO_MODE=microphone
     else
       AUDIO_FALLBACK=true
@@ -245,16 +277,16 @@ prepare_audio() {
     fi
     ;;
   both)
-    if $sink && $mic; then
-      AUDIO_ARGS=(-a "default_output|default_input")
+    if [[ -n $sink && -n $mic ]]; then
+      AUDIO_ARGS=(-a "$sink|$mic")
       ACTIVE_AUDIO_MODE=both
-    elif $sink; then
-      AUDIO_ARGS=(-a default_output)
+    elif [[ -n $sink ]]; then
+      AUDIO_ARGS=(-a "$sink")
       ACTIVE_AUDIO_MODE=system
       AUDIO_FALLBACK=true
       notify "Recorder audio" "Microphone unavailable. Recording desktop audio only."
-    elif $mic; then
-      AUDIO_ARGS=(-a default_input)
+    elif [[ -n $mic ]]; then
+      AUDIO_ARGS=(-a "$mic")
       ACTIVE_AUDIO_MODE=microphone
       AUDIO_FALLBACK=true
       notify "Recorder audio" "Desktop audio unavailable. Recording microphone only."
@@ -273,9 +305,14 @@ json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # starts, from any entry point, and reads the launch time from it to keep the
 # clock honest across a reload or a start it did not make itself.
 write_status() {
-  local pid="$1"
-  printf '{"recorderPid":%s,"startedAt":%s,"requestedAudioMode":"%s","activeAudioMode":"%s","audioFallback":%s}\n' \
-    "$pid" "$EPOCHSECONDS" "$(json_escape "$AUDIO_MODE")" "$(json_escape "$ACTIVE_AUDIO_MODE")" "$AUDIO_FALLBACK" \
+  local pid="$1" capture_fields=""
+  if [[ -n $capture_geometry ]]; then
+    capture_fields=",\"geometry\":\"$capture_geometry\""
+  elif [[ -n $capture_output ]]; then
+    capture_fields=",\"output\":\"$capture_output\""
+  fi
+  printf '{"recorderPid":%s,"startedAt":%s,"requestedAudioMode":"%s","activeAudioMode":"%s","audioFallback":%s%s}\n' \
+    "$pid" "$EPOCHSECONDS" "$AUDIO_MODE" "$ACTIVE_AUDIO_MODE" "$AUDIO_FALLBACK" "$capture_fields" \
     >"$STATUS_FILE" 2>/dev/null || true
 }
 
@@ -291,7 +328,7 @@ saved_hook() {
 
 spawn_saved_hook() {
   local path="$1" hook
-  hook="$(saved_hook)"
+  hook="$(saved_hook)" || return 0
   [[ -n $hook && -n $path && -s $path ]] || return 0
   setsid "$hook" "$path" regular >/dev/null 2>&1 &
 }
@@ -348,11 +385,10 @@ report_failure() {
 
 # ── run gpu-screen-recorder in the background, publish its pid + status for the
 # shell, and wait on it. GSR dispatches to the strongest GPU and mixes audio; the
-# codec and encoder were settled beforehand, and -fallback-cpu-encoding stays as
-# its own backstop.
+# codec and encoder were settled beforehand. Only the parent holds the lock.
 run_capture() {
   rm -f "$STOP_FILE"
-  "$@" 2>"$LOG_FILE" &
+  "$@" {lock_fd}>&- 2>"$LOG_FILE" &
   local pid=$!
   printf '%s\n' "$pid" >"$PID_FILE"
   write_status "$pid"
@@ -375,24 +411,24 @@ run_capture() {
 # <name>.discord.mp4 beside the original (the original is kept), only when the clip
 # is over target unless forced. The sibling ryoku-cmd-discord-compress does the
 # two-pass x264 encode.
-DISCORD_TARGET_MB="${RYOKU_RECORD_DISCORD_TARGET_MB:-10}"
-DISCORD_SAFETY_MARGIN_MB="${RYOKU_RECORD_DISCORD_SAFETY_MB:-0.5}"
-DISCORD_AUDIO_KBPS="${RYOKU_RECORD_DISCORD_AUDIO_KBPS:-96}"
-DISCORD_PRESET="${RYOKU_RECORD_DISCORD_PRESET:-slow}"
-DISCORD_MAX_DIMENSION="${RYOKU_RECORD_DISCORD_MAX_DIMENSION:-1280}"
-DISCORD_ONLY_IF_NEEDED="${RYOKU_RECORD_DISCORD_ONLY_IF_NEEDED:-true}"
 
 discord_compressor() {
   local here hook
   here="$(dirname "$(readlink -f "$0")")"
   hook="$here/ryoku-cmd-discord-compress"
   [[ -x $hook ]] && { printf '%s' "$hook"; return; }
-  command -v ryoku-cmd-discord-compress >/dev/null 2>&1 && printf '%s' ryoku-cmd-discord-compress
+  command -v ryoku-cmd-discord-compress
 }
 
 maybe_compress_recording() {
   local input_file="$1" compressor python_cmd
   [[ -s $input_file ]] || return 0
+  local target_mb audio_kbps preset max_dimension only_if_needed
+  target_mb="${RYOKU_RECORD_DISCORD_TARGET_MB:-$(cfg_get '.discordTargetMb' 10)}"
+  audio_kbps="${RYOKU_RECORD_DISCORD_AUDIO_KBPS:-$(cfg_get '.discordAudioKbps' 96)}"
+  preset="${RYOKU_RECORD_DISCORD_PRESET:-$(cfg_get '.discordPreset' slow)}"
+  max_dimension="${RYOKU_RECORD_DISCORD_MAX_DIMENSION:-$(cfg_get '.discordMaxDimension' 1280)}"
+  only_if_needed="${RYOKU_RECORD_DISCORD_ONLY_IF_NEEDED:-$(cfg_get '.discordOnlyIfNeeded' true)}"
   compressor="$(discord_compressor)"
   python_cmd="$(command -v python3 || true)"
   if [[ -z $compressor || -z $python_cmd ]] || ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
@@ -417,19 +453,19 @@ maybe_compress_recording() {
         flock 9
       fi
     fi
-    notify "Compressing recording" "Creating Discord-ready copy under ${DISCORD_TARGET_MB} MB"
+    notify "Compressing recording" "Creating Discord-ready copy under ${target_mb} MB"
     local -a compress_cmd=(
       "$python_cmd" "$compressor"
       --input "$input_file"
       --output "$output_file"
-      --target-mb "$DISCORD_TARGET_MB"
-      --safety-margin-mb "$DISCORD_SAFETY_MARGIN_MB"
-      --audio-kbps "$DISCORD_AUDIO_KBPS"
-      --preset "$DISCORD_PRESET"
-      --max-dimension "$DISCORD_MAX_DIMENSION"
+      --target-mb "$target_mb"
+      --audio-kbps "$audio_kbps"
+      --safety-margin-mb "${RYOKU_RECORD_DISCORD_SAFETY_MB:-0.5}"
+      --preset "$preset"
+      --max-dimension "$max_dimension"
       --quiet --json
     )
-    is_truthy "$DISCORD_ONLY_IF_NEEDED" || compress_cmd+=(--force)
+    is_truthy "$only_if_needed" || compress_cmd+=(--force)
 
     local result="" status="" result_output="$output_file"
     if result="$("${compress_cmd[@]}" 2>&1)"; then
@@ -438,7 +474,7 @@ maybe_compress_recording() {
         result_output="$(printf '%s' "$result" | jq -r '.output // empty' 2>/dev/null || printf '%s' "$output_file")"
       fi
       if [[ $status == skipped ]]; then
-        notify "Recording already Discord-ready" "$(basename "$input_file") is under ${DISCORD_TARGET_MB} MB"
+        notify "Recording already Discord-ready" "$(basename "$input_file") is under ${target_mb} MB"
       elif [[ -s $result_output ]]; then
         notify "Discord-ready recording" "$(basename "$result_output")"
       else
@@ -451,6 +487,13 @@ maybe_compress_recording() {
 }
 
 start_recording() {
+  require_command flock flock
+  local lock_fd
+  exec {lock_fd}>"$STATE_DIR/recorder.lock"
+  if ! flock -n "$lock_fd"; then
+    notify "Screen recording" "A recording is already starting or running"
+    return 0
+  fi
   if recorder_running; then
     notify "Screen recording" "A recording is already running"
     return 0
@@ -464,6 +507,7 @@ start_recording() {
   # (fallback), or a region in layout (logical) coordinates, the space slurp and
   # the shell's selectors report; GSR maps it onto the output's physical pixels.
   local -a target=()
+  local capture_geometry="" capture_output=""
   case "$MODE" in
   region)
     local geom="$REGION_GEOM"
@@ -479,6 +523,7 @@ start_recording() {
     fi
     # -w takes the box itself; GSR 6 deprecated the separate -region option.
     target=(-w "$geom")
+    capture_geometry="$geom"
     ;;
   monitor)
     validate_monitor_name "$MONITOR_NAME"
@@ -490,6 +535,13 @@ start_recording() {
     if [[ -n $out ]]; then target=(-w "$out"); else target=(-w screen); fi
     ;;
   esac
+  if [[ $MODE != region && ${target[1]} =~ ^[A-Za-z0-9._-]+$ ]]; then
+    # GSR also accepts built-in targets and numeric X11 window IDs.
+    case "${target[1]}" in
+    screen | focused | portal | region | screen-direct | screen-direct-force) ;;
+    *) if [[ ! ${target[1]} =~ ^([0-9]+|0[xX][0-9A-Fa-f]+)$ ]]; then capture_output="${target[1]}"; fi ;;
+    esac
+  fi
 
   # ── encode settings (env override wins, then recording.json, then the default).
   local fps fmode quality bmode bitrate codec encoder cursor container
@@ -508,6 +560,19 @@ start_recording() {
   color_range="${RYOKU_RECORD_COLOR_RANGE:-$(cfg_get '.colorRange' limited)}"
   keyint="${RYOKU_RECORD_KEYINT:-$(cfg_get '.keyint' 2)}"
   max_res="${RYOKU_RECORD_MAX_RESOLUTION:-$(cfg_get '.maxResolution' native)}"
+  local fallback_cpu=no show_notifications discord
+  if is_truthy "${RYOKU_RECORD_FALLBACK_CPU:-$(cfg_get '.fallbackCpu' true)}"; then fallback_cpu=yes; fi
+  show_notifications="$(cfg_get '.showNotifications' true)"
+  discord="$(cfg_get '.discord' false)"
+
+  if ((_configured_audio)) && [[ $AUDIO_MODE == none ]]; then
+    case "$(cfg_get '.audioMode' system)" in
+    none) AUDIO_MODE=none ;;
+    microphone) AUDIO_MODE=microphone ;;
+    both) AUDIO_MODE=both ;;
+    *) AUDIO_MODE=system ;;
+    esac
+  fi
 
   local cursor_flag=no
   is_truthy "$cursor" && cursor_flag=yes
@@ -529,7 +594,7 @@ start_recording() {
   2160p) res_args=(-s 3840x2160) ;;
   esac
 
-  choose_available_codec codec container encoder || exit 1
+  choose_available_codec codec container encoder "$fallback_cpu" || exit 1
 
   prepare_audio
 
@@ -553,7 +618,7 @@ start_recording() {
     -cr "$color_range"
     -keyint "$keyint"
     -encoder "$encoder"
-    -fallback-cpu-encoding yes
+    -fallback-cpu-encoding "$fallback_cpu"
     "${quality_args[@]}"
     "${res_args[@]}"
     "${AUDIO_ARGS[@]}"
@@ -564,8 +629,11 @@ start_recording() {
 
   trap cleanup_session EXIT
   run_capture "${cmd[@]}" || true
-  spawn_saved_hook "$OUTPUT_PATH"
-  ((DISCORD)) && maybe_compress_recording "$OUTPUT_PATH"
+  cleanup_session
+  trap - EXIT
+  exec {lock_fd}>&-
+  if is_truthy "$show_notifications"; then spawn_saved_hook "$OUTPUT_PATH"; fi
+  if ((DISCORD)) || is_truthy "$discord"; then maybe_compress_recording "$OUTPUT_PATH"; fi
 }
 
 stop_recording() {
@@ -642,6 +710,7 @@ MONITOR_NAME=""
 OUTPUT_PATH=""
 _desktop_audio=0
 _mic_audio=0
+_configured_audio=0
 DISCORD=0
 
 while (($# > 0)); do
@@ -664,6 +733,7 @@ while (($# > 0)); do
     shift
     REGION_GEOM="${1:-}"
     ;;
+  --configured-audio) _configured_audio=1; ACTION=start ;;
   --with-desktop-audio) _desktop_audio=1; ACTION=start ;;
   --with-microphone-audio) _mic_audio=1; ACTION=start ;;
   --discord) DISCORD=1; ACTION=start ;;

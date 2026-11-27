@@ -1,12 +1,12 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=7
+pkgrel=8
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
-arch=('x86_64' 'aarch64')
+arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
 license=('GPL-3.0-or-later' 'LGPL-3.0-only' 'OFL-1.1')
-depends=('ryoku-shell' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
+depends=('ryoku-shell>=1:1.1.1.r6235.g3f4f6ee.czlab-5' 'ryoku-shell-recording-profile=1' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
 makedepends=('git' 'jq' 'patch' 'rsync' 'unzip')
 options=('!strip')
 source=()

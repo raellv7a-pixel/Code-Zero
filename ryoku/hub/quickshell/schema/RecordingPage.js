@@ -40,7 +40,9 @@ var rows = [
         "desc": "Frames per second; higher is smoother but larger.",
         "ctl": "step",
         "src": "recording.json",
-        "unit": "fps"
+        "unit": "fps",
+        "lo": 1,
+        "hi": 360
     },
     {
         "tab": "",
@@ -91,7 +93,10 @@ var rows = [
         "desc": "The fixed data rate used in Constant mode.",
         "ctl": "step",
         "src": "recording.json",
-        "unit": "kbps"
+        "unit": "kbps",
+        "lo": 500,
+        "hi": 200000,
+        "step": 500
     },
     {
         "tab": "",
@@ -133,6 +138,25 @@ var rows = [
     },
     {
         "tab": "",
+        "group": "FILE",
+        "key": "nameFormat",
+        "label": "Recording filename format",
+        "desc": "Use date and time placeholders such as %Y, %m, %d, %H, %M and %S. The file extension is added automatically.",
+        "ctl": "text",
+        "src": "recording.json",
+        "eg": "recording_%Y-%m-%d_%H.%M.%S"
+    },
+    {
+        "tab": "",
+        "group": "FILE",
+        "key": "showNotifications",
+        "label": "Notify when recordings are saved",
+        "desc": "Show a notification with the saved recording. Errors are always reported.",
+        "ctl": "sw",
+        "src": "recording.json"
+    },
+    {
+        "tab": "",
         "group": "ENCODER",
         "key": "codec",
         "label": "Codec",
@@ -157,6 +181,15 @@ var rows = [
             "gpu",
             "cpu"
         ]
+    },
+    {
+        "tab": "",
+        "group": "ENCODER",
+        "key": "fallbackCpu",
+        "label": "Fall back to CPU encoding",
+        "desc": "Try CPU encoding if GPU encoding fails to start.",
+        "ctl": "sw",
+        "src": "recording.json"
     },
     {
         "tab": "",
@@ -188,7 +221,37 @@ var rows = [
         "desc": "Seconds between keyframes; lower seeks smoother but grows the file.",
         "ctl": "step",
         "src": "recording.json",
-        "unit": "s"
+        "unit": "s",
+        "lo": 1,
+        "hi": 600
+    },
+    {
+        "tab": "",
+        "group": "AUDIO",
+        "key": "audioMode",
+        "label": "Default recording audio",
+        "desc": "Choose which audio Style-X records by default. Explicit audio choices in other recorder controls take priority.",
+        "ctl": "seg",
+        "src": "recording.json",
+        "opts": ["none", "system", "microphone", "both"]
+    },
+    {
+        "tab": "",
+        "group": "AUDIO",
+        "key": "systemAudioSource",
+        "label": "System audio device",
+        "desc": "Choose which playback device to record. System default follows the current default output.",
+        "ctl": "pick",
+        "src": "recording.json"
+    },
+    {
+        "tab": "",
+        "group": "AUDIO",
+        "key": "microphoneSource",
+        "label": "Microphone device",
+        "desc": "Choose which microphone to record. System default follows the current default input.",
+        "ctl": "pick",
+        "src": "recording.json"
     },
     {
         "tab": "",
@@ -211,6 +274,72 @@ var rows = [
         "desc": "Leave at 0 to let the codec choose.",
         "ctl": "step",
         "src": "recording.json",
-        "unit": "kbps"
+        "unit": "kbps",
+        "lo": 0,
+        "hi": 1024
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discord",
+        "label": "Export a Discord copy",
+        "desc": "Create a shareable copy after recording. The original is kept.",
+        "ctl": "sw",
+        "src": "recording.json"
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discordTargetMb",
+        "label": "Discord size limit",
+        "desc": "Target the upload size limit that applies to your Discord account or server.",
+        "ctl": "step",
+        "src": "recording.json",
+        "unit": "MB",
+        "lo": 1,
+        "hi": 100
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discordOnlyIfNeeded",
+        "label": "Export only when the original is too large",
+        "desc": "Skip the extra copy when the original already fits the size limit.",
+        "ctl": "sw",
+        "src": "recording.json"
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discordMaxDimension",
+        "label": "Longest side of Discord copy",
+        "desc": "Limit the longest side of the exported video. Smaller videos are easier to compress.",
+        "ctl": "step",
+        "src": "recording.json",
+        "unit": "px",
+        "lo": 320,
+        "hi": 3840
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discordAudioKbps",
+        "label": "Discord copy audio bitrate",
+        "desc": "Higher audio bitrates leave less space for video.",
+        "ctl": "step",
+        "src": "recording.json",
+        "unit": "kbps",
+        "lo": 32,
+        "hi": 320
+    },
+    {
+        "tab": "",
+        "group": "DISCORD",
+        "key": "discordPreset",
+        "label": "Discord encoding speed",
+        "desc": "Slower presets usually give better quality at the same size.",
+        "ctl": "seg",
+        "src": "recording.json",
+        "opts": ["veryfast", "medium", "slow", "veryslow"]
     }
 ];

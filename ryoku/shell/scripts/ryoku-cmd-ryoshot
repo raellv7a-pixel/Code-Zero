@@ -6,8 +6,16 @@ if [[ ${1:-} != --wrapper-locked ]]; then
 fi
 shift
 
+# The pilot carries the selector that shares its recording profile. Leave the
+# ordinary Quickshell configuration in charge for every other runtime.
+capture=(qs -c ryoshot)
+pilot=/opt/ryoku/style-x/ryoshot/shell.qml
+if [[ -r $pilot && $(ryoku-shell bar runtime 2>/dev/null) == pilot ]]; then
+  capture=(qs -p "$pilot")
+fi
+
 if [[ -n ${RYOSHOT_OPEN:-} ]]; then
-  exec qs -c ryoshot
+  exec "${capture[@]}"
 fi
 
 runtime=${XDG_RUNTIME_DIR:-/tmp}
@@ -33,7 +41,7 @@ if previous=$(ryoku wm act cursor.visibility hidden 2>/dev/null); then
   esac
 fi
 
-qs -c ryoshot &
+"${capture[@]}" &
 child=$!
 if [[ -n $restore ]]; then
   for ((tries = 0; tries < 140; tries++)); do

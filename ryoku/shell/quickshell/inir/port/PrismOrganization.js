@@ -115,6 +115,10 @@ var displayGroups = [
     "Display arrangement", "Resolution & scale", "Colour & HDR", "Layout profiles",
     "Resolution presets", "Style-X on displays", "Night Light", "Comfort"
 ];
+var captureGroups = [
+    "Recording controls", "System recorder quality", "Recorder encoding",
+    "Recording audio", "Recording files", "Discord copies"
+];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -146,8 +150,9 @@ function legacyGroups(page, group) {
 }
 
 function groupOrder(page, group) {
-    const index = page === "display" ? displayGroups.indexOf(group) : -1;
-    return index < 0 ? displayGroups.length : index;
+    const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups : [];
+    const index = groups.indexOf(group);
+    return index < 0 ? groups.length : index;
 }
 
 // Native layout rows and the provider controls print on the same Keyboard card.

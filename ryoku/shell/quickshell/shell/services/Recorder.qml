@@ -104,6 +104,8 @@ Singleton {
     property string recCodec: "h264"
     property string recContainer: "mp4"
     property bool recCursor: true
+    property string configuredAudioMode: "system"
+    property string configuredDirectory: ""
     FileView {
         id: recSettingsFile
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/ryoku/recording.json"
@@ -120,6 +122,9 @@ Singleton {
                 root.recCodec = String(s.codec ?? "h264");
                 root.recContainer = String(s.container ?? "mp4");
                 root.recCursor = s.cursor !== false;
+                const mode = String(s.audioMode ?? "system");
+                root.configuredAudioMode = ["none", "system", "microphone", "both"].includes(mode) ? mode : "system";
+                root.configuredDirectory = typeof s.directory === "string" ? s.directory : "";
             } catch (e) {
             }
         }
@@ -153,8 +158,9 @@ Singleton {
         try {
             p = JSON.parse(statusView.text() || "{}");
         } catch (e) {
-            p = {};
+            return;
         }
+        if (!(Number(p.recorderPid) > 0)) return;
         root.statusPresent = true;
         root.recorderPid = Number(p.recorderPid ?? 0);
         root.activeAudioMode = String(p.activeAudioMode ?? "none");

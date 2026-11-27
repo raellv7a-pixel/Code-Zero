@@ -120,9 +120,16 @@ annotation editor.
 The bar also carries a delay timer (0, 1, 3, 5, or 10 seconds, shown as a badge)
 that captures the live region after the wait, and the screenshots folder. With
 Record selected it adds desktop audio, microphone, key-press overlay, and webcam
-overlay toggles. The delay and microphone choices persist in `ryoshot.json`.
-The settings popover keeps the save behaviour and links to **Ryoku Hub >
-Recording**.
+overlay toggles. The delay persists in `ryoshot.json`; the audio switches start
+from the recording preferences and can be overridden for one capture.
+
+On Style-X, the Print selector and the Island controls use the same Ryoku
+recorder. The Island shows the elapsed time and a stop action while recording;
+the floating recording controls are available when the Island is hidden. Use
+**Prism > Sound & Media > Screenshots & Recording** for video, audio sources,
+file naming and destination, notifications, fallback encoding, Discord
+compression, and floating controls. Both front ends read the same backend
+recording profile.
 
 ## Ask
 

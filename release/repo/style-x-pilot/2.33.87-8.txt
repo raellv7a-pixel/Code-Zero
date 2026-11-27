@@ -1,0 +1,15 @@
+Gravação de tela unificada
+
+• Print e os controles da Style-X usam o mesmo gravador da Ryoku. A Ilha mostra o cronômetro e o botão de parar, também para gravações iniciadas no seletor do Print.
+• Os controles flutuantes aparecem quando a Ilha não está disponível. Você pode mantê-los visíveis com a Ilha ou ativar a ocultação automática.
+• Em Configurações → Som e mídia → Captura e gravação, personalize qualidade, FPS, codec, resolução, áudio, microfone, destino, nome dos arquivos, notificações, fallback por CPU e cópias para o Discord.
+
+Instalação no Code-Zero x86_64
+
+Esta versão precisa do ryoku-shell assinado que acompanha a release. O atualizador instalado pelo Prism não baixa esse pacote. Na página da release, baixe os dois arquivos .pkg.tar.zst e as assinaturas .sig correspondentes para a mesma pasta. Confira as assinaturas com pacman-key --verify antes de instalar. Instale os dois pacotes na mesma transação, sem sincronizar repositórios:
+
+sudo pacman -U ./ryoku-shell-1.1.1.r6235.g3f4f6ee.czlab-5-x86_64.pkg.tar.zst ./ryoku-style-x-pilot-2.33.87-8-x86_64.pkg.tar.zst
+
+Depois de fechar qualquer gravação, reinicie apenas a shell para carregar o novo daemon:
+
+systemctl --user restart ryoku-shell.service

@@ -116,7 +116,10 @@ ShellRoot {
     readonly property string envAction: Quickshell.env("RYOSHOT_ACTION") || ""
     readonly property bool envAudio: Quickshell.env("RYOSHOT_AUDIO") === "1"
     property string frontAction: "shot"
-    property bool recordAudio: envAudio
+    property var recordAudioOverride: null
+    property var recordMicOverride: null
+    readonly property bool recordAudio: recordAudioOverride ?? (envAudio || ["system", "both"].includes(Config.configuredAudioMode))
+    readonly property bool recordMic: recordMicOverride ?? ["microphone", "both"].includes(Config.configuredAudioMode)
     property bool colorPicking: false
     property bool keypressesActive: false
     property bool webcamActive: false
@@ -595,11 +598,6 @@ ShellRoot {
         Config.save();
     }
 
-    function toggleRecordMic() {
-        Config.recordMic = !Config.recordMic;
-        Config.save();
-    }
-
     function toggleKeypresses() {
         keypressesTouched = true;
         keypressesActive = !keypressesActive;
@@ -711,7 +709,7 @@ ShellRoot {
         if (!region) { Qt.quit(); return; }
         var args = ["ryoku-shell", "record", "start", "--region", "--geometry", region.record];
         if (root.recordAudio) args.push("--with-desktop-audio");
-        if (Config.recordMic) args.push("--with-microphone-audio");
+        if (root.recordMic) args.push("--with-microphone-audio");
         root.exported = true;
         console.log("ryoshot: record " + args.join(" "));
         Quickshell.execDetached(args);
@@ -1731,7 +1729,7 @@ ShellRoot {
                     actions: root.frontActions
                     activeAction: root.frontAction
                     audioOn: root.recordAudio
-                    micOn: Config.recordMic
+                    micOn: root.recordMic
                     keypressesOn: root.keypressesActive
                     webcamOn: root.webcamActive
                     delaySeconds: Config.delaySeconds
@@ -1741,9 +1739,9 @@ ShellRoot {
                     onActionPicked: (id) => root.setFrontAction(id)
                     onColorPickRequested: root.startColorPick()
                     onFullscreenRequested: root.frontMonitor({ x: win.modelData.x, y: win.modelData.y, w: win.width, h: win.height })
-                    onAudioToggled: root.recordAudio = !root.recordAudio
+                    onAudioToggled: root.recordAudioOverride = !root.recordAudio
                     onDelayCycled: root.cycleDelay()
-                    onMicToggled: root.toggleRecordMic()
+                    onMicToggled: root.recordMicOverride = !root.recordMic
                     onKeypressesToggled: root.toggleKeypresses()
                     onWebcamToggled: root.toggleWebcam()
                     onFolderRequested: root.openScreenshotsFolder()

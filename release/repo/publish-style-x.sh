@@ -12,7 +12,7 @@ usage() {
   cat <<'EOF'
 Usage: publish-style-x.sh [--publish [--reuse DIR]] COMMIT NOTES_FILE
 
-Build and sign the native-architecture pilot from an explicit local commit.
+Build and sign the native-architecture pilot and any pinned ryoku-shell companion.
 Without --publish this only produces local artifacts. Use --publish --reuse
 with the printed artifact directory to publish or retry without rebuilding.
 
@@ -110,7 +110,8 @@ if [[ -n $reuse ]]; then
   reuse=$(realpath -e -- "$reuse") || die 'artifact directory does not exist'
   old_packages=("$reuse/$package-"*.pkg.tar.zst)
   (( ${#old_packages[@]} == 1 )) || die "expected one $package package in $reuse"
-  for asset in "${old_packages[0]}" "${old_packages[0]}.sig" "$reuse/code-zero.asc"; do
+  for asset in "${old_packages[0]}" "${old_packages[0]}.sig" "$reuse/code-zero.asc" \
+    "$reuse"/ryoku-shell-*.pkg.tar.zst "$reuse"/ryoku-shell-*.pkg.tar.zst.sig; do
     [[ -f $asset ]] || die "missing artifact: $asset"
     cp -- "$asset" "$scratch/assets/"
   done
@@ -147,7 +148,7 @@ else
     cd -- "$worktree/release/repo/style-x-pilot" || exit 1
     export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub" SRCDEST="$srcdest"
     export BUILDDIR="$scratch/build" PKGDEST="$scratch/assets" LOGDEST="$scratch" SRCPKGDEST="$scratch"
-    makepkg --nosign
+    makepkg --nosign --nodeps
   ) || die 'makepkg did not build the pilot from the selected revision'
 fi
 
@@ -168,16 +169,62 @@ awk -F ' = ' -v name="$package" -v version="$version" -v arch="$package_arch" '
     END { exit (bad || names != 1 || versions != 1 || arches != 1) }
 ' "$scratch/pkginfo" || die 'package metadata does not match the release filename'
 
+shell_min=$(awk -F ' = ' '$1 == "depend" && sub(/^ryoku-shell>=/, "", $2) { print $2 }' "$scratch/pkginfo")
+shell_assets=()
+companion=null
+shell_pkgs=("$scratch/assets"/ryoku-shell-*.pkg.tar.zst)
+if [[ -n $shell_min ]]; then
+  [[ $package_arch == x86_64 && $shell_min =~ ^1:([A-Za-z0-9.]+)-([0-9]+)$ ]] ||
+    die 'invalid ryoku-shell companion version or architecture'
+  shell_pkgver=${BASH_REMATCH[1]}
+  shell_pkgrel=${BASH_REMATCH[2]}
+  shell_name=ryoku-shell-$shell_pkgver-$shell_pkgrel-$package_arch.pkg.tar.zst
+  shell_pkg=$scratch/assets/$shell_name
+  if [[ -z $reuse ]]; then
+    (
+      umask 022
+      cd -- "$worktree/release/packages/ryoku-shell" || exit 1
+      export RYOKU_PKGVER="$shell_pkgver" BUILDDIR="$scratch/build" PKGDEST="$scratch/assets"
+      makepkg --nosign
+    ) || die 'makepkg did not build the ryoku-shell companion from the selected revision'
+    # makepkg includes the epoch in the filename. Keep the epoch in .PKGINFO
+    # but omit the colon in the GitHub asset name.
+    mv -- "$scratch/assets/ryoku-shell-$shell_min-$package_arch.pkg.tar.zst" "$shell_pkg" ||
+      die 'could not normalize the companion archive name'
+    shell_pkgs=("$scratch/assets"/ryoku-shell-*.pkg.tar.zst)
+  fi
+  (( ${#shell_pkgs[@]} == 1 )) && [[ ${shell_pkgs[0]} == "$shell_pkg" ]] ||
+    die "expected exactly one companion package: $shell_name"
+  bsdtar -xOf "$shell_pkg" .PKGINFO > "$scratch/shell-pkginfo" || die 'cannot extract companion .PKGINFO'
+  awk -F ' = ' -v version="$shell_min" -v arch="$package_arch" '
+    $1 == "pkgname" { names++; if ($2 != "ryoku-shell") bad = 1 }
+    $1 == "pkgver" { versions++; if ($2 != version) bad = 1 }
+    $1 == "arch" { arches++; if ($2 != arch) bad = 1 }
+    $1 == "provides" && $2 == "ryoku-shell-recording-profile=1" { profile++ }
+    END { exit (bad || names != 1 || versions != 1 || arches != 1 || profile != 1) }
+  ' "$scratch/shell-pkginfo" || die 'companion metadata does not satisfy the pilot'
+  shell_hash=$(sha256sum < "$shell_pkg")
+  companion=$(jq -cn --arg name "$shell_name" --arg sha256 "${shell_hash%% *}" --arg version "$shell_min" \
+    --argjson size "$(stat -c '%s' -- "$shell_pkg")" '{$name, $sha256, $version, $size}')
+  shell_assets=("$shell_pkg" "$shell_pkg.sig")
+elif (( ${#shell_pkgs[@]} )); then
+  die 'unexpected ryoku-shell companion'
+fi
+
 pkg_hash=$(sha256sum < "$pkg")
 pkg_size=$(stat -c '%s' -- "$pkg")
 jq -cnS --arg package "$package" --arg version "$version" --arg tag "$tag" \
   --arg revision "$revision" --rawfile notes "$scratch/notes" --arg arch "$package_arch" \
-  --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" \
-  '{schema:1, $package, $version, $tag, $revision, $notes, assets:{($arch):{$name, $sha256, $size}}}' \
+  --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" --argjson companion "$companion" \
+  '{schema:1, $package, $version, $tag, $revision, $notes, assets:{($arch):{$name, $sha256, $size}}}
+    | if $companion == null then . else . + {companion:{($arch):$companion}} end' \
   > "$scratch/manifest.json"
 manifest=$scratch/assets/code-zero.asc
 if [[ -z $reuse ]]; then
   "${gpg_sign[@]}" --output "$pkg.sig" --detach-sign "$pkg" || die 'could not sign package'
+  if (( ${#shell_assets[@]} )); then
+    "${gpg_sign[@]}" --output "$shell_pkg.sig" --detach-sign "$shell_pkg" || die 'could not sign companion'
+  fi
   "${gpg_sign[@]}" --output "$manifest" --clearsign "$scratch/manifest.json" || die 'could not sign manifest'
 fi
 
@@ -192,13 +239,17 @@ verify_signature() {
   ' <<< "$status" || die "$label was not signed by $fingerprint"
 }
 verify_signature package --verify "$pkg.sig" "$pkg"
+if (( ${#shell_assets[@]} )); then
+  verify_signature companion --verify "$shell_pkg.sig" "$shell_pkg"
+fi
 IFS= read -r manifest_header < "$manifest" &&
   [[ $manifest_header == '-----BEGIN PGP SIGNED MESSAGE-----' ]] &&
   [[ $(tail -n 1 -- "$manifest") == '-----END PGP SIGNATURE-----' ]] ||
   die 'code-zero.asc is not a clear-signed message'
 verify_signature manifest --output "$scratch/manifest.verified" --decrypt "$manifest"
 cmp -s -- "$scratch/manifest.json" "$scratch/manifest.verified" || die 'signed manifest does not match the selected commit, notes and package'
-assets=("$manifest" "$pkg" "$pkg.sig")
+assets=("$manifest" "$pkg" "$pkg.sig" "${shell_assets[@]}")
+asset_names=("${assets[@]##*/}")
 if [[ -z $reuse ]]; then
   out=${XDG_STATE_HOME:-$HOME/.local/state}/code-zero/style-x-releases
   mkdir -p -- "$out"
@@ -251,7 +302,7 @@ inspect_assets() {
   missing=()
   remote_assets=$(gh api --hostname github.com --paginate --slurp "repos/$repo/releases/$release_id/assets?per_page=100" | jq -ce 'add') ||
     die 'could not read release assets; retry with --reuse'
-  jq -e --arg name "$name" 'all(.[]; .name == "code-zero.asc" or .name == $name or .name == ($name + ".sig"))' \
+  jq -e --args 'all(.[]; .name as $name | $ARGS.positional | index($name) != null)' -- "${asset_names[@]}" \
     <<< "$remote_assets" >/dev/null || die 'release contains unexpected assets; nothing will be overwritten'
   for asset in "${assets[@]}"; do
     filename=${asset##*/}

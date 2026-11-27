@@ -8,7 +8,7 @@
 # three levels up. binary lands in $srcdir = source tree stays untouched.
 pkgname=ryoku-shell
 pkgver=${RYOKU_PKGVER:-0.1.0}
-pkgrel=1
+pkgrel=5
 epoch=1
 pkgdesc="Ryoku shell IPC daemon: supervises the Quickshell desktop"
 arch=('x86_64')
@@ -18,6 +18,7 @@ license=('GPL-3.0-or-later')
 # system python rolls ahead of onnxruntime's wheels, so the engine can't use it.
 # Python's built-in equalizer needs the processor and its LV2 effects at runtime.
 depends=('quickshell' 'ffmpeg' 'wayland' 'jq' 'python' 'uv' 'socat' 'gum' 'qrencode' 'upower' 'brightnessctl' 'ddcutil' 'wtype' 'wl-clipboard' 'zenity' 'power-profiles-daemon' 'networkmanager' 'curl' 'libnotify' 'inotify-tools' 'easyeffects' 'lsp-plugins-lv2' 'calf')
+provides=('ryoku-shell-recording-profile=1')
 makedepends=('go' 'wayland' 'wayland-protocols' 'ffmpeg')
 optdepends=(
   'kdeconnect: send ryoshot captures to paired devices'

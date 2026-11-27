@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -42,7 +43,7 @@ func (d *daemon) record(args []string) string {
 	case "settings":
 		return recordSettingsCLI(args[1:])
 	case "start", "--fullscreen", "--region", "-r", "--monitor",
-		"--with-desktop-audio", "--with-microphone-audio", "--discord":
+		"--configured-audio", "--with-desktop-audio", "--with-microphone-audio", "--discord":
 		// a start: hand the flags straight to the recorder, prefixing the start
 		// verb so `record --region ...` and `record start --region ...` behave the
 		// same. The tokens are already split by the socket transport and reach the
@@ -118,7 +119,7 @@ const (
 	recordInt recordSettingKind = iota
 	recordBool
 	recordEnum
-	recordPath
+	recordString
 )
 
 // recordSettingSpec is one row of the recording.json contract: its default, JSON
@@ -146,11 +147,23 @@ var recordSettingSpecs = []recordSettingSpec{
 	{key: "cursor", kind: recordBool, def: true},
 	{key: "container", kind: recordEnum, def: "mp4", allowed: []string{"mp4", "mkv", "webm"}},
 	{key: "audioCodec", kind: recordEnum, def: "opus", allowed: []string{"opus", "aac"}},
+	{key: "audioMode", kind: recordEnum, def: "system", allowed: []string{"none", "system", "microphone", "both"}},
+	{key: "systemAudioSource", kind: recordString, def: ""},
+	{key: "microphoneSource", kind: recordString, def: ""},
 	{key: "audioBitrate", kind: recordInt, def: 0, min: 0, max: 1024},
 	{key: "colorRange", kind: recordEnum, def: "limited", allowed: []string{"limited", "full"}},
 	{key: "keyint", kind: recordInt, def: 2, min: 1, max: 600},
 	{key: "maxResolution", kind: recordEnum, def: "native", allowed: []string{"native", "1080p", "1440p", "2160p"}},
-	{key: "directory", kind: recordPath, def: ""},
+	{key: "directory", kind: recordString, def: ""},
+	{key: "showNotifications", kind: recordBool, def: true},
+	{key: "nameFormat", kind: recordString, def: "recording_%Y-%m-%d_%H.%M.%S"},
+	{key: "fallbackCpu", kind: recordBool, def: true},
+	{key: "discord", kind: recordBool, def: false},
+	{key: "discordTargetMb", kind: recordInt, def: 10, min: 1, max: 100},
+	{key: "discordOnlyIfNeeded", kind: recordBool, def: true},
+	{key: "discordMaxDimension", kind: recordInt, def: 1280, min: 320, max: 3840},
+	{key: "discordAudioKbps", kind: recordInt, def: 96, min: 32, max: 320},
+	{key: "discordPreset", kind: recordEnum, def: "slow", allowed: []string{"veryfast", "medium", "slow", "veryslow"}},
 }
 
 // recordSettingsMu serializes writes so the two entry points (the CLI verb and
@@ -205,14 +218,11 @@ func mergedRecordingSettings() map[string]any {
 // fractional or non-numeric value is rejected), bools stay bools, enums must be
 // one of the allowed strings.
 func validateRecordingValue(s recordSettingSpec, raw json.RawMessage) (any, error) {
+	isNull := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	switch s.kind {
 	case recordInt:
-		var n json.Number
-		if err := json.Unmarshal(raw, &n); err != nil {
-			return nil, fmt.Errorf("%s must be an integer", s.key)
-		}
-		i, err := strconv.Atoi(n.String())
-		if err != nil {
+		var i int
+		if err := json.Unmarshal(raw, &i); err != nil || isNull {
 			return nil, fmt.Errorf("%s must be an integer", s.key)
 		}
 		if i < s.min || i > s.max {
@@ -221,7 +231,7 @@ func validateRecordingValue(s recordSettingSpec, raw json.RawMessage) (any, erro
 		return i, nil
 	case recordBool:
 		var b bool
-		if err := json.Unmarshal(raw, &b); err != nil {
+		if err := json.Unmarshal(raw, &b); err != nil || isNull {
 			return nil, fmt.Errorf("%s must be true or false", s.key)
 		}
 		return b, nil
@@ -236,9 +246,9 @@ func validateRecordingValue(s recordSettingSpec, raw json.RawMessage) (any, erro
 			}
 		}
 		return nil, fmt.Errorf("%s must be one of %s", s.key, strings.Join(s.allowed, ", "))
-	default: // recordPath
+	default: // recordString
 		var str string
-		if err := json.Unmarshal(raw, &str); err != nil {
+		if err := json.Unmarshal(raw, &str); err != nil || isNull {
 			return nil, fmt.Errorf("%s must be a string", s.key)
 		}
 		return str, nil

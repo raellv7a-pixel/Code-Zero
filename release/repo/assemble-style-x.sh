@@ -126,6 +126,12 @@ install -d -- "$payload/ryokuPort/vitals" "$payload/scripts/style-x-vitals"
 install -m 644 -- "$port/vitals/"{*.qml,qmldir,Format.js} "$payload/ryokuPort/vitals/"
 install -m 644 -- "$port/vitals/"{sample,hardware_metrics,io_metrics}.py "$payload/scripts/style-x-vitals/"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Clipboard.qml" "$payload/ryokuPort/RyokuClipboard.qml"
+install -d -- "$payload/ryokuPort/lib"
+install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Recorder.qml" "$payload/ryokuPort/RyokuRecorder.qml"
+install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/lib/screens.js" "$payload/ryokuPort/lib/"
+install -m 644 -- "$port/RecorderStatus.qml" "$payload/services/RecorderStatus.qml"
+rm -- "$payload/scripts/videos/record.sh" "$payload/scripts/videos/recorder-pids.sh"
+cp -a -- "$root/ryoku/shell/quickshell/ryoshot" "$payload/ryoshot"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
@@ -162,6 +168,7 @@ install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/SessionActions.qm
 printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton IrisDockPins 1.0 IrisDockPins.qml' 'IrisShellIpc 1.0 IrisShellIpc.qml' \
   'singleton RyokuClipboard 1.0 RyokuClipboard.qml' \
+  'singleton RyokuRecorder 1.0 RyokuRecorder.qml' \
   'singleton RyokuPolkit 1.0 RyokuPolkit.qml' \
   'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
@@ -220,6 +227,135 @@ def patch(relative, changes, *, replace_service=False, port_import=True, root=fa
             raise SystemExit(f"{path}: expected unique overlay anchor: {old!r}")
         text = text.replace(old, new, 1)
     path.write_text(text)
+
+patch("modules/common/Directories.qml", [
+    ('    property string recordScriptPath: `${Directories.scriptsPath}/videos/record.sh`\n', ""),
+    ('    property string recorderPidsScriptPath: `${Directories.scriptsPath}/videos/recorder-pids.sh`\n', ""),
+], root=payload, port_import=False)
+patch("services/GlobalActions.qml", [
+    ('''            keywords: ["record", "screen", "video", "capture", "wf-recorder", "audio", "microphone", "mic"],
+            execute: () => {
+                const args = ["bash", Directories.recordScriptPath]
+                if (RecorderStatus.isRecording)
+                    args.push("--stop")
+                else
+                    args.push("--fullscreen", "--sound")
+                Quickshell.execDetached(args)
+                RecorderStatus.scheduleQuickCheck()
+            }''', '''            keywords: ["record", "screen", "video", "capture", "audio", "microphone", "mic"],
+            execute: () => RecorderStatus.toggle()'''),
+], root=payload, port_import=False)
+patch("modules/shared/regionSelector/RegionSelectorRouter.qml", [
+    ('''    function record(): void { open(RegionSelection.SnipAction.Record, RegionSelection.SelectionMode.RectCorners) }
+    function recordWithSound(): void { open(RegionSelection.SnipAction.RecordWithSound, RegionSelection.SelectionMode.RectCorners) }''',
+     '''    function record(): void { root.recordRegion(false) }
+    function recordWithSound(): void { root.recordRegion(true) }
+    function recordRegion(withAudio: bool): void {
+        if (RecorderStatus.isRecording) { RecorderStatus.stop(); return }
+        root.open(withAudio ? RegionSelection.SnipAction.RecordWithSound : RegionSelection.SnipAction.Record,
+            RegionSelection.SelectionMode.RectCorners)
+    }'''),
+], root=payload, port_import=False)
+patch("modules/shared/regionSelector/RegionSelection.qml", [
+    ("root.preparationDone = !checkRecordingProc.running;", "root.preparationDone = true;"),
+    ('''    property bool recordingShouldStop: false
+    Process {
+        id: checkRecordingProc
+        running: isRecording
+        command: [Directories.recorderPidsScriptPath]
+        onExited: (exitCode, exitStatus) => {
+            root.preparationDone = !screenshotProc.running
+            root.recordingShouldStop = (exitCode === 0);
+        }
+    }
+''', ""),
+    ('''        if (root.isRecording && root.recordingShouldStop) {
+            Quickshell.execDetached([Directories.recordScriptPath, "--stop"]);
+            root.dismiss();
+            return;
+        }
+''', ""),
+    ('''        // wf-recorder takes slurp's geometry: logical units in the global layout, not this
+        // output's physical pixels (#304: off on a second monitor or at any scale but 1).
+        const outputLogical = root.useNiri ? NiriService.outputs?.[root.screen.name]?.logical : null
+        const recordX = Math.round(root.regionX + (outputLogical?.x ?? root.monitorOffsetX))
+        const recordY = Math.round(root.regionY + (outputLogical?.y ?? root.monitorOffsetY))
+        const slurpRegion = `${recordX},${recordY} ${Math.round(root.regionWidth)}x${Math.round(root.regionHeight)}`
+''', ""),
+    ('''            case RegionSelection.SnipAction.Record:
+                snipProc.command = ["bash", "-c", `${Directories.recordScriptPath} --region '${slurpRegion}'`]
+                break;
+            case RegionSelection.SnipAction.RecordWithSound:
+                snipProc.command = ["bash", "-c", `${Directories.recordScriptPath} --region '${slurpRegion}' --sound`]
+                break;''', '''            case RegionSelection.SnipAction.Record:
+            case RegionSelection.SnipAction.RecordWithSound: {
+                const width = Math.round(root.regionWidth), height = Math.round(root.regionHeight)
+                const x = Math.round(root.regionX + root.screen.x), y = Math.round(root.regionY + root.screen.y)
+                const withAudio = root.action === RegionSelection.SnipAction.RecordWithSound
+                Quickshell.execDetached(["rm", "-f", "--", root.screenshotPath])
+                root.dismiss()
+                if (width > 0 && height > 0) RecorderStatus.start(`${width}x${height}+${x}+${y}`, withAudio)
+                return
+            }'''),
+    ('''        if (root.action === RegionSelection.SnipAction.Record
+                || root.action === RegionSelection.SnipAction.RecordWithSound)
+            RecorderStatus.scheduleQuickCheck();
+''', ""),
+], root=payload, port_import=False)
+patch("regionSelector/IrisOptionsToolbar.qml", [
+    ('{ action: RegionSelection.SnipAction.Record, icon: "videocam"', '{ action: RegionSelection.SnipAction.RecordWithSound, icon: "videocam"'),
+    ('return root.action === RegionSelection.SnipAction.RecordWithSound ? 4 : 0',
+     'return root.action === RegionSelection.SnipAction.Record ? 4 : 0'),
+], port_import=False)
+patch("modules/shared/recordingOsd/RecordingOsd.qml", [
+    ('''    function stopRecording(): void {
+        Quickshell.execDetached([Directories.recordScriptPath, "--stop"])
+        RecorderStatus.scheduleQuickCheck()
+    }''', '    function stopRecording(): void { RecorderStatus.stop() }'),
+    ("    function startHideTimer(): void {", "    Component.onCompleted: if (RecorderStatus.isRecording) root.startHideTimer()\n\n    function startHideTimer(): void {"),
+], root=payload, port_import=False)
+patch("modules/shared/overlay/OverlayContext.qml", [
+    ('                if (root._check) RecorderStatus.scheduleQuickCheck()\n', ""),
+    ('''    property bool _check: false
+    // `check`: the recorder's state is read again right after (a recording starts or stops).
+    function afterClose(command: list<string>, check: bool): void {''', '    function afterClose(command: list<string>): void {'),
+    ('            root._check = check\n', ""),
+    ('            if (check) RecorderStatus.scheduleQuickCheck()\n', ""),
+    ('"region", "screenshot"], false)', '"region", "screenshot"])'),
+    ('"grim - | wl-copy"], false)', '"grim - | wl-copy"])'),
+    ('"region", "recordWithSound"], true)', '"region", "recordWithSound"])'),
+    ('root.afterClose([Directories.recordScriptPath, "--fullscreen", "--sound"], true)',
+     'root.afterClose(RecorderStatus.startCommand("", true))'),
+    ('''    function stopRecording(): void {
+        Quickshell.execDetached([Directories.recordScriptPath, "--stop"])
+        RecorderStatus.scheduleQuickCheck()
+    }''', '    function stopRecording(): void { RecorderStatus.stop() }'),
+], root=payload, port_import=False)
+patch("modules/shared/overlay/recorder/Recorder.qml", [
+    ('''    readonly property string savePath: {
+        const configured = String(Config.getNestedValue("screenRecord.savePath", ""))
+        if (configured.length > 0) return configured
+        const videos = FileUtils.trimFileProtocol(Directories.videos)
+        return videos || `${FileUtils.trimFileProtocol(Directories.home)}/Videos`
+    }''', '    readonly property string savePath: RecorderStatus.recordingsDirectory'),
+    ('            Config.setNestedValue(root.folderTarget === "screenshots" ? "regionSelector.savePath" : "screenRecord.savePath", path)',
+     '''            if (root.folderTarget === "screenshots") Config.setNestedValue("regionSelector.savePath", path)
+            else RecorderStatus.setRecordingsDirectory(path)'''),
+], root=payload, port_import=False)
+for view in ("bar/island/IslandActivityPage.qml", "bar/island/IslandLiveGrid.qml"):
+    patch(view, [('Quickshell.execDetached([Directories.recordScriptPath, "--stop"])\n                RecorderStatus.scheduleQuickCheck()',
+                  "RecorderStatus.stop()")], port_import=False)
+patch("control/IrisControlGrid.qml", [
+    ('ctl.recording ? Translation.tr("Recording") : Translation.tr("With sound")',
+     '''ctl.recording ? Translation.tr("Recording")
+                : RecorderStatus.configuredAudioMode === "none" ? Translation.tr("No audio")
+                : RecorderStatus.configuredAudioMode === "microphone" ? Translation.tr("Microphone")
+                : RecorderStatus.configuredAudioMode === "both" ? Translation.tr("System and microphone") : Translation.tr("System audio")'''),
+    ('''                const args = ["bash", Directories.recordScriptPath]
+                args.push(...(ctl.recording ? ["--stop"] : ["--fullscreen", "--sound"]))
+                Quickshell.execDetached(args)
+                RecorderStatus.scheduleQuickCheck()''', "                RecorderStatus.toggle()"),
+], port_import=False)
 
 patch("services/ResourceUsage.qml", [
     ("    property real cpuUsage: 0\n", '''    property real cpuUsage: 0
@@ -309,6 +445,8 @@ patch("bar/IrisBar.qml", [
 ])
 patch("bar/IrisIsland.qml", [
     ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\n"),
+    ('Translation.tr("Recording saved"), root.clockText(root.lastRecordingSeconds)',
+     'Translation.tr("Recording ended"), root.clockText(root.lastRecordingSeconds)'),
     ('''            : (root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d''',
      '''            : (root.effectivePage === "vitals" ? Math.max(680, root.pageWidth)
                 : root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d'''),
@@ -511,6 +649,17 @@ patch("settings/IrisThemes.qml", [
         { path: "iris.appearance.theme.edges", fallback: "light" },'''),
 ], port_import=False)
 patch("ShellIrisPanelsImpl.qml", [
+    ("import Quickshell\n", "import Quickshell\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ('''        extraCondition: !(GlobalStates.barOpen
+            && (Config.options?.enabledPanels ?? []).includes("irisBar"))
+        source: Plugins.baseUrl("modules/shared/recordingOsd/RecordingOsd.qml")''',
+     '''        extraCondition: (Config.options?.screenRecord?.recordingOsd?.alwaysShow ?? false)
+            || Config.options?.iris?.bar?.activities?.record === false
+            || IrisFrame.islandAutoHide
+            || IrisWm.hasFullscreenOnOutput(IrisWm.currentOutput)
+            || !RyokuUi.Tokens.barEnabledFor(IrisWm.currentOutput)
+            || !(GlobalStates.barOpen && (Config.options?.enabledPanels ?? []).includes("irisBar"))
+        source: Plugins.baseUrl("modules/shared/recordingOsd/RecordingOsd.qml")'''),
     ('''    DeferredPanelLoader {
         identifier: "irisLock"
         extraCondition: Config.options?.iris?.modules?.lock ?? true
@@ -523,7 +672,7 @@ patch("ShellIrisPanelsImpl.qml", [
         extraCondition: Config.options?.iris?.modules?.polkit ?? true
         component: IrisPolkit {}
     }''', '''    IrisPolkit {}'''),
-], port_import=False)
+], port_import=True)
 patch("polkit/FullscreenPolkitWindow.qml", [
     ("target: PolkitService", "target: RyokuPolkit"),
     ("if (PolkitService.active)", "if (RyokuPolkit.active)"),
@@ -601,6 +750,10 @@ patch("modules/shared/mascot/MascotCompanion.qml", [
     ("if (ShellUpdates.hasUpdate)", "if (IrisCodeZeroUpdates.available)"),
 ], root=payload)
 patch("modules/common/ConfigOptions.qml", [
+    ('''        property JsonObject recordingOsd: JsonObject {
+            property bool autoHide: false''', '''        property JsonObject recordingOsd: JsonObject {
+            property bool alwaysShow: false
+            property bool autoHide: false'''),
     ("    property JsonObject updates: JsonObject {", '''    property JsonObject codeZeroUpdates: JsonObject {
         property string interval: "hourly"
         property bool notify: true
@@ -923,6 +1076,8 @@ patch("prism/model/PrismModel.qml", [
     ('                group: both(String(row.section ?? "")),',
      '                group: both(row.section) + " " + both(String(row.spec?.group ?? "")),'),
     ('lead: ["panelFamily", "time.format"]', 'lead: ["panelFamily", "ryoku.general.clock_format_24_h"]'),
+    ('lead: ["screenRecord.audioMode", "regionSelector.annotation.useSatty"]',
+     'lead: ["ryoku.record.audioMode", "regionSelector.annotation.useSatty"]'),
     ('lead: ["light.night.colorTemperature"]', 'lead: ["ryoku.display.night.temperature"]'),
     ('view: "IrisShortcutsPage.qml", ', ""),
     ('{ id: "movement", groups: ["Movement"] }', '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] }'),
@@ -938,6 +1093,7 @@ patch("prism/model/PrismModel.qml", [
             && !(spec.section === "desktop" && ["Live wallpapers", "Behind windows", "Scaling", "Parallax", "Glyph art"].includes(spec.group))
             && !(spec.section === "sources" && ["Updates", "New iNiR"].includes(spec.group))
             && spec.id !== "nightLight"
+            && !(spec.section === "capture" && spec.group === "Recording")
             && !(spec.section === "display" && (spec.comp || ["Screen", "Colour", "Workspaces"].includes(spec.group)))
             && !IrisDesktopSettings.replaces(spec))
         for (const spec of own.concat(IrisShellSettings.rows, IrisDisplaySettings.rows, IrisDesktopSettings.rows,
@@ -1603,7 +1759,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY
