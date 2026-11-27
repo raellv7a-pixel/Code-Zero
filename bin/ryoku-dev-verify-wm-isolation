@@ -71,9 +71,11 @@ report 'import Quickshell.Hyprland (import Ryoku.Wm.Hyprland instead)' \
 #    retires, or the shell installer picking a foreign config format to parse) is
 #    allowed; only the bare name as the whole branched value is a leak. ryoku/hyprland
 #    is the Hyprland payload; ryoku-shell-installer reads foreign configs by name.
+# The Style-X assembler matches upstream source text that it adapts in the payload.
 report 'isHyprland / isNiri or a compositor name compared or switched on' \
 	'\b[iI]s(Hyprland|Niri)\b|[=!]=+[[:space:]]*"(hyprland|niri)"|"(hyprland|niri)"[[:space:]]*[=!]=+|[=!]=+[[:space:]]*(hyprland|niri)([[:space:]);]|$)|^[[:space:]]*"?(hyprland|niri)"?\)|\bcase[[:space:]]+"?(hyprland|niri)"?[[:space:]:)]' \
-	':(exclude)ryoku/hyprland/*' ':(exclude)ryoku-shell-installer/*'
+	':(exclude)ryoku/hyprland/*' ':(exclude)ryoku-shell-installer/*' \
+	':(exclude)release/repo/assemble-style-x.sh'
 
 # 4. a capability named after a compositor (the niriBackdropSupported mistake):
 #    capabilities describe behaviour, never a compositor. Allowed nowhere.

@@ -1,0 +1,884 @@
+--- a/modules/iris/orbit/IrisOrbit.qml
++++ b/modules/iris/orbit/IrisOrbit.qml
+@@ -5,6 +5,7 @@
+ import Quickshell
+ import qs
+ import qs.services
++import qs.ryokuPort
+ import qs.modules.common
+ import qs.modules.common.functions
+ import qs.modules.common.widgets
+@@ -14,7 +15,7 @@
+ import qs.modules.iris.pieces
+ import qs.modules.iris.state
+ 
+-// Orbit: your session as Niri holds it, one strip per workspace with its windows where they are, and everything you need to
++// Orbit: one card per workspace with its windows laid out, and everything you need to
+ // get somewhere else in it. The Island grows into it (or a sheet does, under it): a Place in the chassis window of its
+ // output, like Spotlight, resident so it opens on a warm frame, taking the keyboard while it is up. The workspace you are
+ // on is in the middle, its neighbours show their near edge. Typing lights up the windows that match wherever they are.
+@@ -25,18 +26,22 @@
+ 
+     property var screen: null
+     readonly property string outputName: root.screen?.name ?? ""
+-    readonly property bool here: root.outputName === (IrisState.orbitOutput.length > 0 ? IrisState.orbitOutput
+-        : (GlobalStates.focusedScreen?.name ?? ""))
+-    readonly property bool wanted: root.here && IrisState.orbitOpen
+-    readonly property bool present: root.here && (IrisState.orbitOpen || (content.item?.progress ?? 0) > 0)
++    readonly property bool here: root.outputName === (IrisState.orbitOutput || IrisWm.currentOutput
++        || GlobalStates.focusedScreen?.name || Quickshell.screens[0]?.name || "")
++    readonly property bool wanted: root.here && IrisState.orbitOpen && IrisWm.windowWorkspaceMap
++    readonly property bool present: root.here && (root.wanted || (content.item?.progress ?? 0) > 0)
+     readonly property bool armed: root.wanted && (content.item?.armed ?? false)
+     // The focused output keeps its model built, so opening is showing it, not making it.
+     readonly property bool live: root.here
+     readonly property real d: IrisStyle.density
+     readonly property var options: Config.options?.iris?.orbit ?? ({})
+     readonly property bool previewsOn: (root.options?.previews ?? true) && !GameMode.active
+-    readonly property real outputWidth: Math.max(1, Number(NiriService.outputs?.[root.outputName]?.logical?.width ?? root.screen?.width ?? 1920))
+-    readonly property real outputHeight: Math.max(1, Number(NiriService.outputs?.[root.outputName]?.logical?.height ?? root.screen?.height ?? 1080))
++    readonly property bool nativeModel: CompositorService.isNiri
++    readonly property bool canStash: root.nativeModel && IrisWm.moveWindowWithoutFollow && MinimizedWindows.actionReady
++    readonly property bool geometryAvailable: IrisWm.caps.windowGeometry === true && root.output !== undefined
++    readonly property var output: IrisWm.outputs[root.outputName]?.logical
++    readonly property real outputWidth: Math.max(1, root.output?.width ?? root.screen?.width ?? 1920)
++    readonly property real outputHeight: Math.max(1, root.output?.height ?? root.screen?.height ?? 1080)
+ 
+     // ---- Where it grows from -------------------------------------------------------------------------------------------
+     readonly property var island: IrisState.islandGeometry?.[root.outputName] ?? null
+@@ -54,27 +59,57 @@
+ 
+     visible: root.present
+ 
+-    // ---- The model: Niri's, for this output ---------------------------------------------------------------------------
+-    readonly property var workspaces: !root.live ? [] : (NiriService.allWorkspaces ?? [])
+-        .filter(ws => ws.output === root.outputName && !MinimizedWindows.isStashWorkspace(ws.id))
+-        .slice().sort((a, b) => Number(a.idx ?? 0) - Number(b.idx ?? 0))
+-    readonly property var outputWindows: !root.live ? [] : (NiriService.windows ?? [])
+-        .filter(window => (NiriService.allWorkspaces ?? []).some(ws => ws.id === window.workspace_id && ws.output === root.outputName))
++    // Provider IDs are opaque. The native table only supplies fields exclusive to Niri's IPC.
++    readonly property var nativeWindows: {
++        const byId = Object.create(null)
++        if (root.live && root.nativeModel)
++            for (const window of NiriService.windows ?? []) byId[String(window.id)] = window
++        return byId
++    }
++    readonly property var stashIds: !root.live || !root.canStash ? []
++        : MinimizedWindows.getMinimizedForOutput(root.outputName).map(String)
++    readonly property var stashWorkspaces: new Set(root.stashIds.map(id => root.windowMap[id]?.workspace_id))
++    readonly property var workspaces: !root.live || !IrisWm.windowWorkspaceMap ? [] : IrisWm.allWorkspaces
++        .filter(ws => ws.output === root.outputName && !root.stashWorkspaces.has(ws.id))
++        .sort((a, b) => a.idx - b.idx)
++    readonly property var outputWindows: {
++        if (!root.live || !IrisWm.windowWorkspaceMap) return []
++        return IrisWm.windows.filter(window => IrisWm.workspaces[window.workspace_id]?.output === root.outputName)
++    }
+     readonly property var windowMap: {
+-        const map = {}
++        const map = Object.create(null)
+         for (const window of root.outputWindows) map[window.id] = window
+         return map
+     }
+-    readonly property var stashedIds: !root.live || !(root.options?.showMinimised ?? true) ? []
+-        : MinimizedWindows.getMinimizedForOutput(root.outputName).filter(id => root.windowMap[id] !== undefined)
+-
+-    // Columns left to right, the tiles of a column top to bottom, then whatever floats.
+-    function readingOrder(workspaceId: int): var {
+-        return root.outputWindows.filter(window => window.workspace_id === workspaceId).slice().sort((a, b) => {
+-            if (!!a.is_floating !== !!b.is_floating) return a.is_floating ? 1 : -1
+-            const pa = a.layout?.pos_in_scrolling_layout, pb = b.layout?.pos_in_scrolling_layout
+-            if (!pa || !pb) return 0
+-            return pa[0] !== pb[0] ? pa[0] - pb[0] : pa[1] - pb[1]
++    readonly property var stashedIds: !(root.options?.showMinimised ?? true) ? []
++        : root.stashIds.filter(id => root.windowMap[id] !== undefined)
++    // Wm joins foreign handles by app, title and output. When that key collides, show icons rather than
++    // risk previewing the wrong window. Actions still use the original provider ID.
++    readonly property var captureHandles: {
++        const byId = Object.create(null)
++        if (!root.wanted || !root.previewsOn || !CompositorService.isHyprland) return byId
++        const byKey = new Map()
++        for (const window of IrisWm.windows) {
++            const key = JSON.stringify([window.app_id, window.title, window.output])
++            if (byKey.has(key)) delete byId[byKey.get(key)]
++            else {
++                byKey.set(key, window.id)
++                if (window.toplevel) byId[window.id] = window.toplevel
++            }
++        }
++        return byId
++    }
++    function nativeWindowId(id: string): var { return root.nativeWindows[id]?.id }
++
++    function readingOrder(workspaceId: string): var {
++        return root.outputWindows.filter(window => window.workspace_id === workspaceId).sort((a, b) => {
++            if (a.is_floating !== b.is_floating) return a.is_floating ? 1 : -1
++            if (root.nativeModel) {
++                const pa = root.nativeWindows[a.id]?.layout?.pos_in_scrolling_layout
++                const pb = root.nativeWindows[b.id]?.layout?.pos_in_scrolling_layout
++                return pa && pb ? (pa[0] - pb[0] || pa[1] - pb[1]) : 0
++            }
++            return root.geometryAvailable ? (a.x - b.x || a.y - b.y) : 0
+         }).map(window => window.id)
+     }
+     function computeCards(): var {
+@@ -83,7 +118,7 @@
+     // The cards are rebuilt when what they hold changes, not when a title does.
+     readonly property var freshCards: root.computeCards()
+     readonly property string cardsKey: JSON.stringify(root.freshCards.map(card => [card.ws.id, card.ws.idx, card.ws.name, card.ws.is_active,
+-        card.ws.active_window_id, card.ids]))
++        card.ws.active_window_id, card.ws.canActivate, card.ids]))
+     property var cards: []
+     onCardsKeyChanged: root.cards = root.freshCards
+ 
+@@ -92,8 +127,8 @@
+         if (!root.live || !(root.options?.showRecent ?? true)) return []
+         const focused = new Set(root.workspaces.filter(ws => ws.is_active).map(ws => ws.active_window_id))
+         const out = []
+-        for (const id of NiriService.mruWindowIds ?? []) {
+-            if (root.windowMap[id] === undefined || root.stashedIds.includes(id) || focused.has(id)) continue
++        for (const id of IrisWm.mruWindowIds) {
++            if (root.windowMap[id] === undefined || root.stashIds.includes(id) || focused.has(id)) continue
+             out.push(id)
+             if (out.length >= root.recentLimit) break
+         }
+@@ -101,22 +136,22 @@
+     }
+ 
+     // ---- Where the selection is ---------------------------------------------------------------------------------------
+-    property int selectedWsId: -1
+-    property int cursorId: -1
++    property string selectedWsId: ""
++    property string cursorId: ""
+     readonly property int selectedIndex: {
+         const at = root.cards.findIndex(card => card.ws.id === root.selectedWsId)
+         return at >= 0 ? at : Math.max(0, root.cards.findIndex(card => card.ws.is_active))
+     }
+     readonly property var selectedCard: root.cards[root.selectedIndex] ?? null
+-    function defaultCursor(card: var): int {
+-        if (!card || card.ids.length === 0) return -1
++    function defaultCursor(card: var): string {
++        if (!card || card.ids.length === 0) return ""
+         return card.ids.includes(card.ws.active_window_id) ? card.ws.active_window_id : card.ids[0]
+     }
+-    function select(index: int, cursor: int): void {
++    function select(index: int, cursor: string): void {
+         const card = root.cards[Math.max(0, Math.min(root.cards.length - 1, index))]
+         if (!card) return
+         root.selectedWsId = card.ws.id
+-        root.cursorId = cursor !== undefined && cursor >= 0 ? cursor : root.defaultCursor(card)
++        root.cursorId = cursor || root.defaultCursor(card)
+         previewTimer.restart()
+     }
+ 
+@@ -147,22 +182,22 @@
+     }
+     readonly property var matches: {
+         if (!root.searching) return null
+-        const map = {}
++        const map = Object.create(null)
+         for (const id of root.matchOrder) map[id] = true
+         return map
+     }
+     // The match you used most recently leads.
+-    function bestMatch(): int {
+-        const mru = NiriService.mruWindowIds ?? []
+-        let best = -1, bestRank = 1e9
++    function bestMatch(): string {
++        const mru = IrisWm.mruWindowIds
++        let best = "", bestRank = 1e9
+         for (const id of root.matchOrder) {
+             const rank = mru.indexOf(id)
+             if (rank >= 0 && rank < bestRank) { best = id; bestRank = rank }
+         }
+-        return best >= 0 ? best : (root.matchOrder[0] ?? -1)
+-    }
+-    function focusMatch(id: int): void {
+-        if (id < 0) return
++        return best || (root.matchOrder[0] ?? "")
++    }
++    function focusMatch(id: string): void {
++        if (!id) { root.cursorId = ""; return }
+         const at = root.cards.findIndex(card => card.ids.includes(id))
+         if (at >= 0) root.select(at, id)
+         else root.cursorId = id
+@@ -175,63 +210,67 @@
+     // ---- Doing --------------------------------------------------------------------------------------------------------
+     function close(): void { IrisState.orbitOpen = false }
+     function leave(): void { if (root.options?.closeOnGo ?? true) root.close() }
+-    function isStashed(id: int): bool { return root.stashedIds.includes(id) }
+-    function restore(id: int): void {
+-        if ((root.options?.stashRestore ?? "original") === "current") MinimizedWindows.restore(id)
+-        else MinimizedWindows.restoreOriginal(id)
+-    }
+-    function goToWindow(id: int): void {
+-        if (id < 0) return
++    function isStashed(id: string): bool { return root.stashIds.includes(id) }
++    function restore(id: string): void {
++        if (!root.canStash) return
++        const nativeId = root.nativeWindowId(id)
++        if (nativeId === undefined) return
++        if ((root.options?.stashRestore ?? "original") === "current") MinimizedWindows.restore(nativeId)
++        else MinimizedWindows.restoreOriginal(nativeId)
+         root.leave()
++    }
++    function goToWindow(id: string): void {
++        if (!root.windowMap[id]) return
+         if (root.isStashed(id)) root.restore(id)
+-        else NiriService.focusWindow(id)
+-    }
+-    function goToWorkspace(wsId: int): void {
+-        root.leave()
+-        NiriService.switchToWorkspaceById(wsId)
++        else if (IrisWm.focusWindow(id)) root.leave()
++    }
++    function goToWorkspace(id: string): void {
++        if (IrisWm.switchToWorkspaceById(id)) root.leave()
+     }
+     function activate(): void {
+-        if (root.searching && root.cursorId < 0) {
++        if (root.searching && !root.matches?.[root.cursorId]) {
+             if (!(root.options?.askSpotlight ?? true)) return
+             root.close()
+             IrisState.spotlightQuery = root.query.trim()
+             GlobalStates.searchOpen = true
+             return
+         }
+-        if (root.cursorId >= 0) root.goToWindow(root.cursorId)
++        if (root.windowMap[root.cursorId]) root.goToWindow(root.cursorId)
+         else if (root.selectedCard) root.goToWorkspace(root.selectedCard.ws.id)
+     }
+-    function closeSubject(): void { if (root.cursorId >= 0) NiriService.closeWindow(root.cursorId) }
++    function closeSubject(): void { IrisWm.closeWindow(root.cursorId) }
+     function stashSubject(): void {
+-        if (root.cursorId < 0) return
++        if (!root.canStash) return
++        const nativeId = root.nativeWindowId(root.cursorId)
++        if (nativeId === undefined) return
+         if (root.isStashed(root.cursorId)) root.restore(root.cursorId)
+-        else MinimizedWindows.minimize(root.cursorId)
++        else MinimizedWindows.minimize(nativeId)
+     }
+     function floatSubject(): void {
+-        if (root.cursorId >= 0 && !root.isStashed(root.cursorId)) NiriService.send({ "Action": { "ToggleWindowFloating": { "id": root.cursorId } } })
+-    }
+-    // The window goes to the workspace beside the one it is on; past the last one is Niri's empty workspace.
++        if (!root.isStashed(root.cursorId)) IrisWm.toggleWindowFloating(root.cursorId)
++    }
++    readonly property int subjectWorkspace: root.cards.findIndex(card => card.ids.includes(root.cursorId))
++    function moveTarget(step: int): var {
++        if (!IrisWm.moveWindowWithoutFollow || root.subjectWorkspace < 0) return null
++        const workspace = root.cards[root.subjectWorkspace + step]?.ws
++        return workspace ?? null
++    }
+     function sendSubject(step: int): void {
+-        const id = root.cursorId
+-        if (id < 0 || root.isStashed(id)) return
+-        const from = root.cards.findIndex(card => card.ids.includes(id))
+-        const target = root.cards[from + step]
+-        if (from < 0 || !target) return
+-        if (NiriService.moveWindowToWorkspaceById(id, target.ws.id, false)) {
+-            root.selectedWsId = target.ws.id
+-            root.cursorId = id
+-        }
++        const target = root.moveTarget(step)
++        if (target && IrisWm.moveWindowToWorkspaceById(root.cursorId, target.id, false))
++            root.selectedWsId = target.id
+     }
+     function openOverview(): void {
++        if (!IrisWm.nativeOverview) return
+         root.close()
+         overviewTimer.restart()
+     }
+-    Timer { id: overviewTimer; interval: 120; onTriggered: NiriService.toggleOverview() }
++    Timer { id: overviewTimer; interval: 120; onTriggered: IrisWm.toggleOverview() }
+ 
+     // ---- Walking ------------------------------------------------------------------------------------------------------
+     function stepWorkspace(step: int): void {
+         const next = Math.max(0, Math.min(root.cards.length - 1, root.selectedIndex + step))
+-        if (next !== root.selectedIndex) root.select(next, -1)
++        if (next !== root.selectedIndex) root.select(next, "")
+     }
+     function stepWindow(step: int): void {
+         const ids = root.selectedCard?.ids ?? []
+@@ -253,10 +292,12 @@
+         const windowKeys = root.swapped ? [Qt.Key_Up, Qt.Key_Down] : [Qt.Key_Left, Qt.Key_Right]
+         if (key === Qt.Key_Return || key === Qt.Key_Enter) root.activate()
+         else if (key === Qt.Key_Delete) root.closeSubject()
+-        else if (ctrl && key === Qt.Key_M) root.stashSubject()
+-        else if (ctrl && key === Qt.Key_F) root.floatSubject()
+-        else if (ctrl && key === workspaceKeys[0]) root.sendSubject(-1)
+-        else if (ctrl && key === workspaceKeys[1]) root.sendSubject(1)
++        else if (ctrl && key === Qt.Key_M && root.canStash) root.stashSubject()
++        else if (ctrl && key === Qt.Key_F && IrisWm.windowFloat) root.floatSubject()
++        else if (ctrl && (key === workspaceKeys[0] || key === workspaceKeys[1])) {
++            if (!IrisWm.moveWindowWithoutFollow) return
++            root.sendSubject(key === workspaceKeys[0] ? -1 : 1)
++        }
+         else if (key === windowKeys[0] || key === Qt.Key_Backtab) root.searching ? root.stepMatch(-1) : root.stepWindow(-1)
+         else if (key === windowKeys[1] || key === Qt.Key_Tab) root.searching ? root.stepMatch(1) : root.stepWindow(1)
+         else if (key === workspaceKeys[0]) root.searching ? root.stepMatch(-1) : root.stepWorkspace(-1)
+@@ -269,35 +310,41 @@
+     // Niri's own screenshot of a window is all a shell can get of one (its overview draws the live windows itself), so
+     // Orbit asks for the ones it is about to show, the strip in the middle first, and shows the picture it has meanwhile.
+     function syncPreviews(): void {
+-        if (!root.wanted || !root.previewsOn) return
+-        const core = root.selectedCard ? root.selectedCard.ids.slice() : []
++        if (!root.wanted || !root.previewsOn || !root.nativeModel) return
++        const core = root.selectedCard?.ids ?? []
+         const near = []
+         for (const offset of [-1, 1]) for (const id of root.cards[root.selectedIndex + offset]?.ids ?? []) near.push(id)
+         for (const id of root.recentIds.concat(root.stashedIds)) if (!core.includes(id)) near.push(id)
+         const age = Math.max(1, Number(root.options?.previewAge ?? 10)) * 1000
+-        if (core.length > 0) WindowPreviewService.captureForTaskView(core, age)
+-        if (near.length > 0) WindowPreviewService.captureForTaskView(near, age * 4)
++        const nativeIds = ids => ids.map(id => root.nativeWindowId(id)).filter(id => id !== undefined)
++        const coreNative = nativeIds(core), nearNative = nativeIds(near)
++        if (coreNative.length > 0) WindowPreviewService.captureForTaskView(coreNative, age)
++        if (nearNative.length > 0) WindowPreviewService.captureForTaskView(nearNative, age * 4)
+     }
+     Timer { id: previewTimer; interval: 60; onTriggered: root.syncPreviews() }
+-    onCardsChanged: if (root.wanted) previewTimer.restart()
++    onCardsChanged: {
++        if (!root.wanted) return
++        if (!root.searching && !root.windowMap[root.cursorId]) root.cursorId = root.defaultCursor(root.selectedCard)
++        previewTimer.restart()
++    }
++    onMatchOrderChanged: if (root.wanted && root.searching && !root.matchOrder.includes(root.cursorId))
++        root.focusMatch(root.bestMatch())
+ 
+     function opened(): void {
++        if (!root.wanted) return
+         root.query = IrisState.orbitQuery
+         IrisState.orbitQuery = ""
+         const active = root.cards.findIndex(card => card.ws.is_active)
+-        root.select(active >= 0 ? active : 0, -1)
++        root.select(active >= 0 ? active : 0, "")
+         if (root.searching) root.focusMatch(root.bestMatch())
+         root.focusInput()
+         previewTimer.restart()
+     }
+     function focusInput(): void { Qt.callLater(() => content.item?.focusInput()) }
+ 
+-    Connections {
+-        target: IrisState
+-        function onOrbitOpenChanged(): void { if (IrisState.orbitOpen && root.here) root.opened() }
+-    }
+     onVisibleChanged: if (!visible) root.query = ""
+-    Component.onCompleted: if (root.wanted) root.opened()
++    onWantedChanged: if (root.wanted) Qt.callLater(root.opened)
++    Component.onCompleted: if (root.wanted) Qt.callLater(root.opened)
+ 
+     Shortcut {
+         sequence: "Escape"
+@@ -443,7 +490,7 @@
+                     // (a moving cap would rebuild every card each frame).
+                     readonly property real neighboursMax: scene.peek > 0 ? 2 * (scene.peek + scene.gap) : 0
+                     readonly property real stageMargin: Math.round(14 * root.d)
+-                    readonly property bool hasActions: (root.options?.showActions ?? true) && root.cursorId >= 0
++                    readonly property bool hasActions: (root.options?.showActions ?? true) && root.cursorId !== ""
+                     readonly property real thumbW: Math.round(Number(root.options?.thumbSize ?? 88) * root.d)
+                     readonly property real thumbH: Math.round(scene.thumbW * 9 / 16)
+                     readonly property bool hasShelf: root.recentIds.length > 0 || root.stashedIds.length > 0
+@@ -553,8 +600,9 @@
+                             }
+                             IrisIconButton {
+                                 anchors.verticalCenter: parent.verticalCenter
++                                visible: IrisWm.nativeOverview
+                                 materialIcon: "space_dashboard"
+-                                Accessible.name: Translation.tr("Open Niri's overview")
++                                Accessible.name: Translation.tr("Open compositor overview")
+                                 onClicked: root.openOverview()
+                             }
+                         }
+@@ -671,19 +719,25 @@
+                                         fitWidth: scene.stageW
+                                         cornerRadius: scene.cardRadius
+                                         fitHeight: scene.heroMax - scene.captionRow
+-                                        windows: root.outputWindows.filter(window => window.workspace_id === slot.ws.id)
+-                                        cursorId: slot.hero ? root.cursorId : -1
++                                        windows: slot.modelData.ids.map(id => root.windowMap[id]).filter(window => window !== undefined)
++                                        nativeWindows: root.nativeWindows
++                                        nativeLayout: root.nativeModel
++                                        geometryAvailable: root.geometryAvailable
++                                        outputX: root.output?.x ?? 0
++                                        outputY: root.output?.y ?? 0
++                                        captureHandles: slot.hero ? root.captureHandles : null
++                                        cursorId: slot.hero ? root.cursorId : ""
+                                         matches: root.matches
+                                         previews: root.previewsOn
+                                         interactive: slot.hero
+                                         showWallpaper: root.options?.wallpaper ?? true
+                                         titleMode: String(root.options?.titles ?? "hover")
+                                         dimOpacity: 1 - Math.max(0, Math.min(95, Number(root.options?.dimMatches ?? 78))) / 100
+-                                        onCardClicked: slot.hero ? root.goToWorkspace(slot.ws.id) : root.select(slot.index, -1)
++                                        onCardClicked: slot.hero ? root.goToWorkspace(slot.ws.id) : root.select(slot.index, "")
+                                         onWindowHovered: windowId => { if (slot.hero && !root.searching) root.cursorId = windowId }
+                                         onWindowClicked: (windowId, button) => {
+                                             if (!slot.hero) { root.select(slot.index, windowId); return }
+-                                            if (button === Qt.MiddleButton) NiriService.closeWindow(windowId)
++                                            if (button === Qt.MiddleButton) IrisWm.closeWindow(windowId)
+                                             else root.goToWindow(windowId)
+                                         }
+                                     }
+@@ -803,10 +857,10 @@
+                                 columns: 3
+                                 spacing: Math.round(2 * root.d)
+                                 ActionButton { materialIcon: "arrow_outward"; label: Translation.tr("Go to this window"); onClicked: root.activate() }
+-                                ActionButton { materialIcon: "arrow_upward"; label: Translation.tr("Send to the workspace above"); enabled: !actions.aside; onClicked: root.sendSubject(-1) }
+-                                ActionButton { materialIcon: "arrow_downward"; label: Translation.tr("Send to the workspace below"); enabled: !actions.aside; onClicked: root.sendSubject(1) }
+-                                ActionButton { materialIcon: actions.aside ? "unarchive" : "inventory_2"; label: actions.aside ? Translation.tr("Bring back") : Translation.tr("Set aside"); onClicked: root.stashSubject() }
+-                                ActionButton { materialIcon: "picture_in_picture_alt"; label: Translation.tr("Float or tile"); enabled: !actions.aside; onClicked: root.floatSubject() }
++                                ActionButton { materialIcon: "arrow_upward"; label: Translation.tr("Send to the workspace above"); visible: IrisWm.moveWindowWithoutFollow; enabled: root.moveTarget(-1) !== null; onClicked: root.sendSubject(-1) }
++                                ActionButton { materialIcon: "arrow_downward"; label: Translation.tr("Send to the workspace below"); visible: IrisWm.moveWindowWithoutFollow; enabled: root.moveTarget(1) !== null; onClicked: root.sendSubject(1) }
++                                ActionButton { materialIcon: actions.aside ? "unarchive" : "inventory_2"; label: actions.aside ? Translation.tr("Bring back") : Translation.tr("Set aside"); visible: root.canStash; onClicked: root.stashSubject() }
++                                ActionButton { materialIcon: "picture_in_picture_alt"; label: Translation.tr("Float or tile"); visible: IrisWm.windowFloat; enabled: !actions.aside; onClicked: root.floatSubject() }
+                                 ActionButton { materialIcon: "close"; danger: true; label: Translation.tr("Close window"); onClicked: root.closeSubject() }
+                             }
+                         }
+@@ -839,11 +893,12 @@
+                                     model: ScriptModel { values: root.recentIds.slice(0, shelf.recentCount) }
+                                     IrisOrbitThumb {
+                                         id: recent
+-                                        required property int modelData
++                                        required property string modelData
+                                         readonly property var window: root.windowMap[recent.modelData] ?? ({})
+                                         width: scene.thumbW
+                                         height: scene.thumbH
+-                                        windowId: recent.modelData
++                                        nativeWindowId: root.nativeWindowId(recent.modelData) ?? -1
++                                        captureHandle: root.captureHandles[recent.modelData] ?? null
+                                         appId: String(recent.window.app_id ?? "")
+                                         title: root.titleOf(recent.window)
+                                         previews: root.previewsOn
+@@ -858,7 +913,7 @@
+                                             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                             Accessible.role: Accessible.Button
+                                             Accessible.name: recent.title
+-                                            onClicked: mouse => mouse.button === Qt.MiddleButton ? NiriService.closeWindow(recent.modelData) : root.goToWindow(recent.modelData)
++                                            onClicked: mouse => mouse.button === Qt.MiddleButton ? IrisWm.closeWindow(recent.modelData) : root.goToWindow(recent.modelData)
+                                         }
+                                     }
+                                 }
+@@ -877,11 +932,11 @@
+                                     model: ScriptModel { values: root.stashedIds.slice(0, shelf.asideCount) }
+                                     IrisOrbitThumb {
+                                         id: aside
+-                                        required property int modelData
++                                        required property string modelData
+                                         readonly property var window: root.windowMap[aside.modelData] ?? ({})
+                                         width: scene.thumbW
+                                         height: scene.thumbH
+-                                        windowId: aside.modelData
++                                        nativeWindowId: root.nativeWindowId(aside.modelData) ?? -1
+                                         appId: String(aside.window.app_id ?? "")
+                                         title: root.titleOf(aside.window)
+                                         previews: root.previewsOn
+@@ -909,9 +964,9 @@
+                         visible: root.options?.hints ?? true
+                         anchors.horizontalCenter: parent.horizontalCenter
+                         y: scene.hintsY
+-                        text: root.swapped
+-                            ? Translation.tr("← → workspaces   ↑ ↓ windows   ↵ go   Ctrl M set aside   Del close")
+-                            : Translation.tr("↑ ↓ workspaces   ← → windows   ↵ go   Ctrl M set aside   Del close")
++                        text: (root.swapped ? Translation.tr("← → workspaces   ↑ ↓ windows")
++                            : Translation.tr("↑ ↓ workspaces   ← → windows")) + "   " + Translation.tr("↵ go   Del close")
++                            + (root.canStash ? "   " + Translation.tr("Ctrl M set aside") : "")
+                         role: IrisText.Meta
+                         color: IrisStyle.muted
+                     }
+--- a/modules/iris/orbit/IrisOrbitCard.qml
++++ b/modules/iris/orbit/IrisOrbitCard.qml
+@@ -9,15 +9,18 @@
+ import qs.modules.iris.style
+ import qs.modules.iris.components
+ 
+-// One workspace of Niri, the way Niri keeps it: a strip. Its columns run left to right, the tiles of a column stack, and
+-// what floats floats where it floats. The card is as wide as the strip needs (up to `fitWidth`) and as tall as the screen
+-// is at that scale, so a workspace of one column is a small card and one of six fills the row, and every window of it is
+-// on the card either way. Windows are pictures (IrisOrbitThumb) on your wallpaper.
++// Niri keeps a scrolling strip; other providers supply desktop geometry or app cards.
+ Item {
+     id: root
+ 
+     property var screen: null
+     property var windows: []
++    property var nativeWindows: ({})
++    property bool nativeLayout: false
++    property bool geometryAvailable: false
++    property real outputX: 0
++    property real outputY: 0
++    property var captureHandles: null
+     property real outputWidth: 1920
+     property real outputHeight: 1080
+     // The box the card may fill at its largest.
+@@ -25,7 +28,7 @@
+     property real fitHeight: 480
+     // The owner's body sets it, so the desktop stays concentric with the body it lies in.
+     property real cornerRadius: IrisStyle.radiusCard
+-    property int cursorId: -1
++    property string cursorId: ""
+     // null = not searching; else { windowId: true } for the windows that match.
+     property var matches: null
+     property bool previews: true
+@@ -37,43 +40,73 @@
+     readonly property real d: IrisStyle.density
+     readonly property real dpr: root.QsWindow.window?.devicePixelRatio ?? 1
+     readonly property real gapOut: 16
+-    // Output pixels per card pixel, and the card's size: set by the arrangement below.
+-    property real scaleOut: 0.3
+     property real cardWidth: 100
+     property real cardHeight: 100
+     implicitWidth: root.cardWidth
+     implicitHeight: root.cardHeight
+ 
+-    signal windowClicked(int windowId, int button)
+-    signal windowHovered(int windowId)
++    signal windowClicked(string windowId, int button)
++    signal windowHovered(string windowId)
+     signal cardClicked()
+ 
+     readonly property var windowMap: {
+-        const map = {}
++        const map = Object.create(null)
+         for (const window of root.windows) map[window.id] = window
+         return map
+     }
+ 
+-    // What decides the arrangement: the windows, their column and row, their sizes. A title changing is not in it.
++    // Titles and capture handles do not change the arrangement.
+     readonly property string layoutKey: {
+-        const parts = [Math.round(root.fitWidth), Math.round(root.fitHeight), Math.round(root.outputWidth), Math.round(root.outputHeight)]
++        const parts = [root.fitWidth, root.fitHeight, root.outputWidth, root.outputHeight,
++            root.nativeLayout, root.geometryAvailable, root.outputX, root.outputY]
+         for (const window of root.windows) {
+-            const layout = window.layout ?? ({})
+-            const pos = layout.pos_in_scrolling_layout, size = layout.tile_size, at = layout.tile_pos_in_workspace_view
+-            parts.push([window.id, window.is_floating ? 1 : 0, Array.isArray(pos) ? pos.join(".") : "-",
+-                Array.isArray(size) ? Math.round(size[0]) + "x" + Math.round(size[1]) : "-",
+-                Array.isArray(at) ? Math.round(at[0]) + "," + Math.round(at[1]) : "-"].join(":"))
+-        }
+-        return parts.join("|")
++            const layout = root.nativeWindows[window.id]?.layout
++            parts.push(root.nativeLayout
++                ? [window.id, window.is_floating, layout?.pos_in_scrolling_layout, layout?.tile_size,
++                    layout?.tile_pos_in_workspace_view]
++                : [window.id, window.is_floating, window.x, window.y, window.width, window.height])
++        }
++        return JSON.stringify(parts)
+     }
+     property var tiles: []
+     readonly property bool empty: root.windows.length === 0
+ 
+     function rebuild(): void {
++        if (root.nativeLayout) root.rebuildStrip()
++        else root.rebuildDesktop()
++    }
++
++    function rebuildDesktop(): void {
++        const s = Math.min(root.fitWidth / root.outputWidth, root.fitHeight / root.outputHeight)
++        root.cardWidth = Math.max(1, Math.round(root.outputWidth * s))
++        root.cardHeight = Math.max(1, Math.round(root.outputHeight * s))
++        // If any window lacks usable geometry or lies wholly off screen, use app cards so every window is reachable.
++        const placed = root.geometryAvailable && root.windows.every(window => {
++            const x = window.x - root.outputX, y = window.y - root.outputY
++            return window.width > 0 && window.height > 0 && x < root.outputWidth && y < root.outputHeight
++                && x + window.width > 0 && y + window.height > 0
++        })
++        if (placed || root.empty) {
++            root.tiles = root.windows.map(window => ({ id: window.id, floating: window.is_floating,
++                x: Math.round((window.x - root.outputX) * s), y: Math.round((window.y - root.outputY) * s),
++                w: Math.max(1, Math.round(window.width * s)), h: Math.max(1, Math.round(window.height * s)) }))
++            return
++        }
++        const gap = Math.min(10 * root.d, root.cardWidth / 10, root.cardHeight / 10)
++        const columns = Math.min(root.windows.length,
++            Math.max(1, Math.ceil(Math.sqrt(root.windows.length * root.cardWidth / root.cardHeight))))
++        const rows = Math.ceil(root.windows.length / columns)
++        const mx = root.cardWidth / columns, my = root.cardHeight / rows
++        root.tiles = root.windows.map((window, index) => ({ id: window.id, floating: window.is_floating,
++            x: index % columns * mx + gap / 2, y: Math.floor(index / columns) * my + gap / 2,
++            w: Math.max(1, mx - gap), h: Math.max(1, my - gap), appCard: true }))
++    }
++
++    function rebuildStrip(): void {
+         const columns = {}
+         const floating = []
+         for (const window of root.windows) {
+-            const layout = window.layout ?? ({})
++            const layout = root.nativeWindows[window.id]?.layout ?? ({})
+             if (window.is_floating) { floating.push(window); continue }
+             const pos = layout.pos_in_scrolling_layout
+             const at = Array.isArray(pos) ? Number(pos[0]) : 1
+@@ -94,7 +127,8 @@
+             stripHeight = Math.max(stripHeight, Math.min(root.outputHeight, heightSum))
+         }
+         for (const window of floating) {
+-            const at = window.layout?.tile_pos_in_workspace_view, size = window.layout?.tile_size
++            const layout = root.nativeWindows[window.id]?.layout
++            const at = layout?.tile_pos_in_workspace_view, size = layout?.tile_size
+             if (Array.isArray(at) && Array.isArray(size)) stripHeight = Math.max(stripHeight, Math.min(root.outputHeight, Number(at[1]) + Number(size[1]) + g))
+         }
+         const contentWidth = list.length === 0 ? root.outputWidth : Math.max(stripWidth, root.outputWidth * 0.6)
+@@ -111,7 +145,7 @@
+             let y = g
+             for (const tile of column.tiles) {
+                 const h = tile.height * fit
+-                out.push({ id: tile.window.id, appId: String(tile.window.app_id ?? ""), floating: false,
++                out.push({ id: tile.window.id, floating: false,
+                     x: Math.round(x * s), y: Math.round(y * s),
+                     w: Math.max(8, Math.round(column.width * s)), h: Math.max(8, Math.round(h * s)) })
+                 y += h + g
+@@ -119,14 +153,13 @@
+             x += column.width + g
+         }
+         for (const window of floating) {
+-            const layout = window.layout ?? ({})
++            const layout = root.nativeWindows[window.id]?.layout ?? ({})
+             const at = layout.tile_pos_in_workspace_view, size = layout.tile_size
+             if (!Array.isArray(at) || !Array.isArray(size)) continue
+-            out.push({ id: window.id, appId: String(window.app_id ?? ""), floating: true,
++            out.push({ id: window.id, floating: true,
+                 x: Math.round(Number(at[0]) * s), y: Math.round(Number(at[1]) * s),
+                 w: Math.max(8, Math.round(Number(size[0]) * s)), h: Math.max(8, Math.round(Number(size[1]) * s)) })
+         }
+-        root.scaleOut = s
+         root.cardWidth = Math.max(Math.round(120 * root.d), Math.round(contentWidth * s))
+         root.cardHeight = Math.max(Math.round(80 * root.d), Math.round(contentHeight * s))
+         root.tiles = out
+@@ -175,9 +208,10 @@
+                 width: tile.modelData.w
+                 height: tile.modelData.h
+                 z: tile.cursor ? 3 : tile.modelData.floating ? 2 : 1
+-                windowId: tile.modelData.id
+-                appId: tile.modelData.appId
+-                title: String(tile.window.title ?? "").trim() || tile.modelData.appId
++                nativeWindowId: root.nativeWindows[tile.modelData.id]?.id ?? -1
++                captureHandle: tile.modelData.appCard ? null : (root.captureHandles?.[tile.modelData.id] ?? null)
++                appId: String(tile.window.app_id ?? "")
++                title: String(tile.window.title ?? "").trim() || tile.appId
+                 previews: root.previews
+                 cornerRadius: Math.max(3, Math.min(IrisStyle.radiusTile, Math.round(Math.min(width, height) * 0.06)))
+                 // Decoded at the size it has on the largest card, so moving between cards never decodes again.
+--- a/modules/iris/orbit/IrisOrbitThumb.qml
++++ b/modules/iris/orbit/IrisOrbitThumb.qml
+@@ -2,6 +2,7 @@
+ 
+ import QtQuick
+ import QtQuick.Effects
++import Quickshell.Wayland
+ import Quickshell.Widgets
+ import qs
+ import qs.services
+@@ -12,12 +13,13 @@
+ import qs.modules.iris.pieces
+ import qs.modules.iris.state
+ 
+-// A window as Orbit shows it: the picture Niri took of it, or its app's icon on a quiet fill until there is one.
++// A window as Orbit shows it: a compositor picture or its app's icon on a quiet fill.
+ // Used by the workspace cards, the recent row and the pocket, so a window looks the same wherever it is.
+ Item {
+     id: root
+ 
+-    property int windowId: -1
++    property int nativeWindowId: -1
++    property var captureHandle: null
+     property string appId: ""
+     property string title: ""
+     property bool previews: true
+@@ -62,7 +64,7 @@
+         Image {
+             id: shot
+             anchors.fill: parent
+-            source: root.previews && root.windowId >= 0 ? WindowPreviewService.getPreviewUrl(root.windowId) : ""
++            source: root.previews && root.nativeWindowId >= 0 ? WindowPreviewService.getPreviewUrl(root.nativeWindowId) : ""
+             fillMode: Image.PreserveAspectCrop
+             asynchronous: true
+             smooth: true
+@@ -79,16 +81,27 @@
+         LiveWindowCapture {
+             id: liveShot
+             anchors.fill: parent
+-            windowId: root.windowId
+-            active: IrisState.orbitOpen && root.previews
++            windowId: root.nativeWindowId
++            active: IrisState.orbitOpen && root.previews && root.nativeWindowId >= 0
+             opacity: root.minimised ? 0.55 : 1
++        }
++        // On Hyprland only request a frame while a real, unambiguous foreign toplevel is available.
++        Loader {
++            id: foreignShot
++            anchors.fill: parent
++            active: root.previews && root.captureHandle !== null
++            sourceComponent: ScreencopyView {
++                captureSource: root.captureHandle
++                live: false
++                visible: hasContent
++            }
+         }
+         SmartAppIcon {
+             anchors.centerIn: parent
+             icon: IrisPieces.appIcon(root.appId)
+             fallback: "application-x-executable"
+             iconSize: Math.max(16, Math.min(56, Math.round(Math.min(root.width, root.height) * 0.36)))
+-            opacity: liveShot.streaming ? 0 : 1 - shot.opacity
++            opacity: liveShot.streaming || (foreignShot.item?.hasContent ?? false) ? 0 : 1 - shot.opacity
+             visible: opacity > 0.001
+         }
+ 
+--- a/modules/iris/orbit/IrisOrbitCorner.qml
++++ b/modules/iris/orbit/IrisOrbitCorner.qml
+@@ -5,18 +5,19 @@
+ import Quickshell.Wayland
+ import qs
+ import qs.services
++import qs.ryokuPort
+ import qs.modules.common
+ import qs.modules.iris.frame
+ import qs.modules.iris.state
+ 
+ // The way into Orbit without a key: rest the pointer in a screen corner. It picks the corner itself unless told (Auto):
+-// one Niri's own overview does not already use, and where none of your pieces sits. A game, a locked screen and widget
++// one the compositor does not already use, and where none of your pieces sits. A game, a locked screen and widget
+ // editing switch it off; leaving the corner re-arms it, so closing Orbit with the pointer still there does not reopen it.
+ Scope {
+     id: root
+ 
+     readonly property var options: Config.options?.iris?.orbit ?? ({})
+-    readonly property bool enabled: CompositorService.isNiri && (root.options.enable ?? true) && (root.options.hotCorner ?? true)
++    readonly property bool enabled: IrisWm.windowWorkspaceMap && (root.options.enable ?? false) && (root.options.hotCorner ?? true)
+     readonly property string configured: String(root.options.hotCornerAt ?? "auto")
+     readonly property int size: Math.max(4, Math.min(40, Number(root.options.hotCornerSize ?? 12)))
+     readonly property int delay: Math.max(0, Math.min(600, Number(root.options.hotCornerDelay ?? 150)))
+@@ -58,7 +59,7 @@
+             property bool armed: true
+ 
+             visible: win.corner.length > 0 && !GameMode.active && !GlobalStates.screenLocked && !GlobalStates.widgetEditMode
+-                && !IrisState.orbitOpen && !NiriService.inOverview
++                && !IrisWm.inOverview
+             color: "transparent"
+             exclusionMode: ExclusionMode.Ignore
+             WlrLayershell.namespace: "quickshell:iris-orbit-corner"
+@@ -92,7 +93,7 @@
+             }
+             Timer {
+                 interval: Math.max(1, root.delay)
+-                running: hover.hovered && win.armed && win.visible && root.delay > 0
++                running: hover.hovered && win.armed && win.visible && !IrisState.orbitOpen && root.delay > 0
+                 onTriggered: win.fire()
+             }
+             // No delay: the first hover fires.
+@@ -102,7 +103,7 @@
+                 function onHoveredChanged(): void { if (hover.hovered) win.fire() }
+             }
+             function fire(): void {
+-                if (!win.armed || !win.visible) return
++                if (!win.armed || !win.visible || IrisState.orbitOpen) return
+                 win.armed = false
+                 IrisState.openOrbit(win.outputName)
+             }
+--- a/modules/iris/state/IrisState.qml
++++ b/modules/iris/state/IrisState.qml
+@@ -4,6 +4,7 @@
+ import QtQuick
+ import Quickshell
+ import qs
++import qs.ryokuPort
+ import qs.modules.common
+ 
+ // iRiS's own shell state: what its surfaces publish to each other and what its IPC asks of them. It travels with
+@@ -118,11 +119,10 @@
+     property var dockHome: null
+     // A query for Spotlight to type as it opens (IPC); taken and cleared by the palette.
+     property string spotlightQuery: ""
+-    // Orbit: Niri's workspaces and windows as a place to find and go. `orbitQuery` is what it types as it opens.
++    // Orbit: find and go to workspaces and windows. `orbitQuery` is what it types as it opens.
+     property bool orbitOpen: false
+     property string orbitQuery: ""
+-    // The output Orbit opened on when a hot corner asked for one; empty means the focused output. It stays put until the
+-    // next open, so a leaving Orbit is not pulled to another output.
++    // Keep Orbit on the output it opened on, even if an action changes the focused output.
+     property string orbitOutput: ""
+     property bool _orbitOutputAsked: false
+     // The corner each output's Orbit hot corner is on right now ("" = none), published by the corner itself.
+@@ -134,7 +134,7 @@
+     }
+     onOrbitOpenChanged: {
+         if (!orbitOpen) return
+-        if (!_orbitOutputAsked) orbitOutput = ""
++        if (!_orbitOutputAsked) orbitOutput = IrisWm.currentOutput || GlobalStates.focusedScreen?.name || ""
+         _orbitOutputAsked = false
+         GlobalStates.searchOpen = false
+         GlobalStates.wallpaperSelectorOpen = false
+--- a/modules/iris/critical/IrisVerbs.qml
++++ b/modules/iris/critical/IrisVerbs.qml
+@@ -10,7 +10,7 @@
+ QtObject {
+     id: root
+ 
+-    function _orbitOn(): bool { return Config.options?.iris?.orbit?.enable ?? false }
++    function _orbitOn(): bool { return IrisWm.windowWorkspaceMap && (Config.options?.iris?.orbit?.enable ?? false) }
+     function _spotlight(prefix: string): void {
+         LauncherSearch.ensurePrefix(prefix)
+         GlobalStates.searchOpen = true
+@@ -83,19 +83,19 @@
+             close: () => { IrisState.orbitOpen = false; GlobalStates.searchOpen = false }
+         },
+         orbit: {
+-            toggle: () => { IrisState.orbitOpen = !IrisState.orbitOpen },
+-            open: () => { IrisState.orbitOpen = true },
++            toggle: () => { if (root._orbitOn()) IrisState.orbitOpen = !IrisState.orbitOpen },
++            open: () => { if (root._orbitOn()) IrisState.orbitOpen = true },
+             close: () => { IrisState.orbitOpen = false },
+-            pocket: () => { IrisState.orbitOpen = true },
++            pocket: () => { if (root._orbitOn()) IrisState.orbitOpen = true },
+             studio: () => {},
+             stage: () => {},
+             orbital: () => {},
+             toggleView: () => {},
+-            find: query => { IrisState.orbitQuery = query; IrisState.orbitOpen = true },
++            find: query => { if (root._orbitOn()) { IrisState.orbitQuery = query; IrisState.orbitOpen = true } },
+             next: () => NiriService.focusWorkspaceDown(),
+             previous: () => NiriService.focusWorkspaceUp(),
+             status: () => JSON.stringify({ family: "iris", open: IrisState.orbitOpen, enabled: root._orbitOn(),
+-                output: GlobalStates.focusedScreen?.name ?? "" })
++                output: (IrisState.orbitOpen && IrisState.orbitOutput) || IrisWm.currentOutput || GlobalStates.focusedScreen?.name || "" })
+         },
+         overview: {
+             toggle: () => { GlobalStates.searchOpen = !GlobalStates.searchOpen },
+--- a/modules/iris/bar/IrisBar.qml
++++ b/modules/iris/bar/IrisBar.qml
+@@ -421,6 +421,7 @@
+         /// Open Orbit with a search already typed, e.g. `firefox` (empty for all the workspaces)
+         function orbit(query: string): string {
+             if (!(Config.options?.iris?.orbit?.enable ?? false)) return "Orbit is off: turn it on in Settings › Orbit or with inir iris set iris.orbit.enable true"
++            if (!IrisWm.windowWorkspaceMap) return "Orbit needs window and workspace data from the compositor"
+             IrisState.orbitQuery = query
+             IrisState.orbitOpen = true
+             return "open"
+--- a/modules/iris/settings/IrisOptions.qml
++++ b/modules/iris/settings/IrisOptions.qml
+@@ -1368,7 +1368,7 @@
+         { section: "orbit", group: "Orbit", label: "Orbit", description: "Every workspace with its windows where they are, and a search that finds any of them.", path: "iris.orbit.enable", kind: "switch", fallback: false, keywords: ["workspaces", "windows", "task view", "overview", "switcher", "expose", "mission control"] },
+         { section: "orbit", group: "Orbit", label: "Opens as", description: "The Island grows into it, or a sheet opens under the Island.", path: "iris.orbit.opens", kind: "choice", fallback: "island", choices: [{label:"The Island",value:"island",glyph:"pill"},{label:"A sheet",value:"floating",glyph:"web_asset"}], visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Orbit", label: "Window pictures", description: "What each window looks like, from a screenshot of it. Off shows app icons and takes no screenshots.", path: "iris.orbit.previews", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable", keywords: ["preview", "screenshot", "thumbnail", "capture"] },
+-        { section: "orbit", group: "Orbit", label: "Picture age", description: "How old the picture of the workspace you are on may be before Orbit takes a new one.", path: "iris.orbit.previewAge", kind: "range", fallback: 10, min: 2, max: 120, step: 1, unit: " s", visibleWhen: "iris.orbit.previews" },
++        { section: "orbit", group: "Orbit", label: "Picture age", description: "How old the picture of the workspace you are on may be before Orbit takes a new one.", path: "iris.orbit.previewAge", kind: "range", fallback: 10, min: 2, max: 120, step: 1, unit: " s", showIf: () => CompositorService.isNiri, visibleWhen: "iris.orbit.previews" },
+         { section: "orbit", group: "Size", label: "Width", path: "iris.orbit.width", kind: "range", fallback: 1100, min: 640, max: 1600, step: 20, unit: " px", visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Size", label: "Workspace height", description: "The tallest the workspace you are on gets.", path: "iris.orbit.cardHeight", kind: "range", fallback: 440, min: 200, max: 720, step: 10, unit: " px", visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Size", label: "Neighbours", description: "How much of the workspaces above and below shows.", path: "iris.orbit.peek", kind: "range", fallback: 56, min: 0, max: 140, step: 4, unit: " px", zeroLabel: "Hidden", visibleWhen: "iris.orbit.enable" },
+@@ -1379,13 +1379,13 @@
+         { section: "orbit", group: "Look", label: "Key hints", description: "A quiet line at the bottom with the keys.", path: "iris.orbit.hints", tune: true, kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Shelf", label: "Recent windows", description: "The windows you were in before this one.", path: "iris.orbit.showRecent", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Shelf", label: "How many", path: "iris.orbit.recentCount", kind: "range", fallback: 5, min: 2, max: 8, step: 1, visibleWhen: "iris.orbit.showRecent" },
+-        { section: "orbit", group: "Shelf", label: "Set-aside windows", description: "Windows you minimised, ready to bring back.", path: "iris.orbit.showMinimised", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable", keywords: ["minimised", "minimized", "stash", "pocket"] },
++        { section: "orbit", group: "Shelf", label: "Set-aside windows", description: "Windows you minimised, ready to bring back.", path: "iris.orbit.showMinimised", kind: "switch", fallback: true, showIf: () => CompositorService.isNiri, visibleWhen: "iris.orbit.enable", keywords: ["minimised", "minimized", "stash", "pocket"] },
+         { section: "orbit", group: "Shelf", label: "Window actions", description: "Go, send to another workspace, set aside, float and close, for the window under the cursor.", path: "iris.orbit.showActions", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Shelf", label: "Thumbnail size", path: "iris.orbit.thumbSize", kind: "range", fallback: 88, min: 64, max: 160, step: 4, unit: " px", visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Behaviour", label: "Close after going", description: "Off keeps Orbit open after you pick a window.", path: "iris.orbit.closeOnGo", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Behaviour", label: "Scroll changes workspace", path: "iris.orbit.scroll", tune: true, kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Behaviour", label: "Ask Spotlight when nothing matches", description: "↵ on a search with no window hands it to Spotlight.", path: "iris.orbit.askSpotlight", tune: true, kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable" },
+-        { section: "orbit", group: "Behaviour", label: "Bring windows back to", description: "Where a set-aside window returns to: the workspace it left, or the one you are on.", path: "iris.orbit.stashRestore", kind: "choice", fallback: "original", choices: [{label:"Where it was",value:"original",glyph:"undo"},{label:"Where I am",value:"current",glyph:"my_location"}], visibleWhen: "iris.orbit.showMinimised" },
++        { section: "orbit", group: "Behaviour", label: "Bring windows back to", description: "Where a set-aside window returns to: the workspace it left, or the one you are on.", path: "iris.orbit.stashRestore", kind: "choice", fallback: "original", choices: [{label:"Where it was",value:"original",glyph:"undo"},{label:"Where I am",value:"current",glyph:"my_location"}], showIf: () => CompositorService.isNiri, visibleWhen: "iris.orbit.showMinimised" },
+         { section: "orbit", group: "Behaviour", label: "Arrow keys", description: "Up and down change workspace, left and right change window.", path: "iris.orbit.keys", tune: true, kind: "choice", fallback: "niri", choices: [{label:"Niri",value:"niri",glyph:"swap_vert"},{label:"Swapped",value:"swapped",glyph:"swap_horiz"}], visibleWhen: "iris.orbit.enable" },
+         { section: "orbit", group: "Hot corner", label: "Hot corner", description: "Rest the pointer in a corner of the screen and Orbit opens.", path: "iris.orbit.hotCorner", kind: "switch", fallback: true, visibleWhen: "iris.orbit.enable", keywords: ["corner", "pointer", "mouse", "gesture", "open"] },
+         { section: "orbit", group: "Hot corner", label: "Corner", description: "Auto picks a free one: a corner your screen's own hot corners leave free and where none of your pieces sits. Those corners are never taken.", path: "iris.orbit.hotCornerAt", kind: "choice", fallback: "auto", choices: [{label:"Auto",value:"auto",glyph:"auto_awesome"},{label:"Top left",value:"topLeft",glyph:"north_west"},{label:"Top right",value:"topRight",glyph:"north_east"},{label:"Bottom left",value:"bottomLeft",glyph:"south_west"},{label:"Bottom right",value:"bottomRight",glyph:"south_east"}], visibleWhen: "iris.orbit.hotCorner" },

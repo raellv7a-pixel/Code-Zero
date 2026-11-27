@@ -41,14 +41,20 @@ and Bar Studio workflow are adapted from OkShell by John Oberhauser:
 OkShell is released under the GNU General Public License version 3. The adapted
 frame-bar areas remain GPL-3.0-compatible with Ryoku's GPL-3 distribution.
 
-The Shima bar style (ryoku/shell/quickshell/inir/) is based on iNiR by snowarch
-(https://github.com/snowarch/inir). It is a modified version: Ryoku renamed it,
-gave it its own mark, dropped the Kira mascot, and runs it through Ryoku's
-neutral window-manager layer on Hyprland, niri and Wayfire. It is not iNiR or
-iRiS, and those names, logos and the Kira mascot belong to snowarch. iNiR is
-released under the GNU General Public License version 3 with additional section
-7 terms; its NOTICE and LICENSE ship unchanged beside the code in
-ryoku/shell/quickshell/inir/.
+Style-X (ryoku/shell/quickshell/inir/) is based on iNiR by snowarch
+(https://github.com/snowarch/inir). It is a modified version: Ryoku gave its
+port a new mark, dropped the Kira mascot and adapted it to its neutral
+window-manager layer. Code-Zero renames the port to Style-X. iNiR is released
+under GPL-3.0 with additional section 7 terms; its NOTICE and LICENSE ship
+unchanged beside the code. Selected components are adapted from the iRiS family
+in inir-hub at d3808141bf8eb714961bded9304d9392557692c4. The family declares
+GPL-3.0-only in its hub.json; the Hub's separate repository license is retained
+in LICENSE.inir-hub.
+The pilot invokes the Washi colour solver from the unmodified inir-accel 0.1.6
+release by Hikari (LGPL-3.0-only). Its corresponding source and build scripts
+are at https://github.com/snowarch/inir-accel/tree/bf17b75e8a0500935f01ca7a0784570755ac325e;
+the binary and both license texts ship inside the pilot. Roboto Flex, Gabarito
+and Oxanium ship unmodified under OFL-1.1 with their individual notices.
 
 The Python bar style (ryoku/shell/quickshell/shell/modules/bar/barstyles/python/)
 is based on Serpantinum at commit 3619689 (release 2.3.1), plus the media

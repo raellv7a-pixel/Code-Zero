@@ -28,6 +28,7 @@ import (
 var barCLIVerbs = map[string]bool{
 	"list": true, "catalog": true, "move": true, "show": true, "hide": true,
 	"set": true, "position": true, "form": true, "defaults": true, "settings": true,
+	"runtime": true,
 }
 
 // barForms are the shell shapes the bar can take (qsbar.barShellStyle).
@@ -676,6 +677,8 @@ func (d *daemon) barCLI(args []string) string {
 		return d.barDefaults()
 	case "settings":
 		return d.barSettings(args[1:])
+	case "runtime":
+		return d.styleXRuntime(args[1:])
 	}
 	return "err bar: unknown verb " + args[0]
 }

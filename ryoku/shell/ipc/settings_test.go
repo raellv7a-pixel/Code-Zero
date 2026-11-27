@@ -805,6 +805,23 @@ func TestPatchMergesAConcurrentSynchronizedWriter(t *testing.T) {
 	}
 }
 
+func TestSettingsFrameDefaultsToStyleXWithoutSavingASelection(t *testing.T) {
+	store := newTestStore(t)
+	if got := frameGet(t, store.frameLocked(), "barStyle"); got != "iris" {
+		t.Fatalf("default barStyle = %v, want iris", got)
+	}
+	if _, present := store.raw["barStyle"]; present {
+		t.Fatal("publishing the default bar style saved a selection")
+	}
+	if err := store.patch("barStyle", json.RawMessage(`"orpheus"`)); err != nil {
+		t.Fatal(err)
+	}
+	store = newSettingsStore(store.path)
+	if got := frameGet(t, store.frameLocked(), "barStyle"); got != "orpheus" {
+		t.Fatalf("saved barStyle = %v, want orpheus", got)
+	}
+}
+
 func TestBarStyleCommandUsesSettingsStore(t *testing.T) {
 	store := newTestStore(t)
 	if err := store.patch(barStyleTransactionKey, json.RawMessage(`"remove-obi"`)); err != nil {

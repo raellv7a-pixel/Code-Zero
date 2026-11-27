@@ -10,6 +10,7 @@ func TestRoute(t *testing.T) {
 	}{
 		{"launcher", "shell", "shell", "openSurface"},
 		{"tools", "shell", "shell", "openSurface"},
+		{"session", "shell", "shell", "openSurface"},
 		{"overview", "shell", "shell", "openSurface"},
 		{"visualizer", "shell", "shell", "openSurface"},
 		{"visualizer-overlay", "shell", "shell", "openSurface"},
@@ -140,6 +141,12 @@ func TestDispatchSurfaceRouting(t *testing.T) {
 	}
 	if got := <-calls; got != "openSurface DP-1 screenshot" {
 		t.Fatalf("screenshot shell IPC = %q", got)
+	}
+	if got := d.dispatch("session"); got != "ok" {
+		t.Fatalf("dispatch(session) = %q, want ok", got)
+	}
+	if got := <-calls; got != "openSurface DP-1 session" {
+		t.Fatalf("session shell IPC = %q", got)
 	}
 	if got := d.dispatch("menu quick-settings"); got != "ok" {
 		t.Fatalf("dispatch(menu quick-settings) = %q, want ok", got)

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "https://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Code-Zero</vendor>
+  <vendor_url>https://github.com/raellv7a-pixel/Code-Zero</vendor_url>
+  <action id="org.codezero.stylex.update">
+    <description>Install the signed Style-X update</description>
+    <description xml:lang="pt_BR">Instalar a atualização assinada do Style-X</description>
+    <message>Authentication is required to update Style-X</message>
+    <message xml:lang="pt_BR">Autentique-se para atualizar o Style-X</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/code-zero-update</annotate>
+  </action>
+</policyconfig>

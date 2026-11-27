@@ -1054,7 +1054,7 @@ func (d *daemon) supervise(name string) {
 			var err error
 			cmd, desktop, err = d.desktopCommand()
 			if err != nil {
-				d.fallbackShima(err.Error())
+				d.fallbackDesktop(desktop, err.Error())
 				continue
 			}
 		}
@@ -1070,7 +1070,7 @@ func (d *daemon) supervise(name string) {
 		if err := cmd.Start(); err != nil {
 			if desktop != nil && desktop.shima {
 				os.Remove(desktop.ready)
-				d.fallbackShima(err.Error())
+				d.fallbackDesktop(desktop, err.Error())
 			}
 			time.Sleep(backoff)
 			backoff = capDur(backoff*2, 30*time.Second)
@@ -1314,6 +1314,7 @@ var surfaceCommands = map[string]string{
 	"settings":            "settings",
 	"cheatsheet":          "cheatsheet",
 	"tools":               "tools",
+	"session":             "session",
 	"screenshot":          "screenshot",
 	"ask":                 "ask",
 	"ask chat":            "ask#chat",
@@ -1385,16 +1386,15 @@ func (d *daemon) dispatch(line string) string {
 		}
 		return "err ask: expected chat or tools"
 	case "bar":
-		// The data-layout verbs (list/catalog/move/show/hide/set/position/form/
-		// defaults/settings) take a verb first; the reveal grammar takes an edge
-		// first, so the first word disambiguates the two without collision.
+		// The widget and runtime verbs take a verb first; the reveal grammar
+		// takes an edge first.
 		if len(args) >= 1 && barCLIVerbs[args[0]] {
 			return d.barCLI(args)
 		}
 		// bar <edge|all> <toggle|reveal|hide> drives the bar reveal state.
 		edge, action, ok := parseBarEdge(args)
 		if !ok {
-			return "err bar: expected <top|bottom|left|right|all> <toggle|reveal|hide>, or a widget verb (list|catalog|move|show|hide|set|position|form|defaults|settings)"
+			return "err bar: expected <top|bottom|left|right|all> <toggle|reveal|hide>, or a verb (list|catalog|move|show|hide|set|position|form|defaults|settings|runtime)"
 		}
 		return d.barToggle(edge, action)
 	case "dock":

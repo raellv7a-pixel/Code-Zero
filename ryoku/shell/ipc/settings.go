@@ -1221,20 +1221,26 @@ func loadSettingsPatchBase(path string, fallback map[string]any) (map[string]any
 	return raw, cur, nil
 }
 
-// frameLocked marshals the whole file for a subscriber, plus the runtime gating
-// keys the Hub reads off the same stream. caps and deadKeys are not part of the
-// file (they are never persisted), so they overlay a shallow copy rather than
-// s.raw itself. Before the daemon sets caps (a bare store in a test) the frame
-// is the file alone, unchanged. Map marshalling sorts keys, so the frame is
-// byte-stable and the topic suppresses no-op re-pushes.
+// frameLocked marshals the whole file for a subscriber, with the effective bar
+// default and runtime gating keys. The default is not a saved selection: in
+// particular it must not activate the opt-in standalone Niri runtime.
+// Map marshalling sorts keys so the topic suppresses no-op re-pushes.
 func (s *settingsStore) frameLocked() []byte {
-	if s.caps == nil {
+	_, hasBarStyle := s.raw["barStyle"]
+	if s.caps == nil && hasBarStyle {
 		b, _ := json.Marshal(s.raw)
 		return b
 	}
 	out := make(map[string]any, len(s.raw)+3)
 	for k, v := range s.raw {
 		out[k] = v
+	}
+	if !hasBarStyle {
+		out["barStyle"] = "iris"
+	}
+	if s.caps == nil {
+		b, _ := json.Marshal(out)
+		return b
 	}
 	out["caps"] = s.caps
 	dead := s.deadKeys

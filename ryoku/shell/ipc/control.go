@@ -175,6 +175,14 @@ func (d *daemon) hubRaise() {
 }
 
 func (d *daemon) hub(sub, section string) string {
+	if activeStyleXRuntime() != "embedded" {
+		switch sub {
+		case "open":
+			return shellIpc("openRyokuSettings", section)
+		case "close":
+			return shellIpc("closeRyokuSettings")
+		}
+	}
 	switch sub {
 	case "open":
 		if editorSection := hubEditorSection(section); editorSection != "" {

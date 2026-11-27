@@ -1,0 +1,48 @@
+# Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
+pkgname=ryoku-style-x-pilot
+pkgver=2.33.87
+pkgrel=5
+pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
+arch=('x86_64' 'aarch64')
+url='https://github.com/raellv7a-pixel/Code-Zero'
+license=('GPL-3.0-or-later' 'LGPL-3.0-only' 'OFL-1.1')
+depends=('ryoku-shell' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
+makedepends=('git' 'jq' 'patch' 'rsync' 'unzip')
+options=('!strip')
+source=()
+sha256sums=()
+noextract=()
+while read -r platform digest filename url; do
+    case $platform in
+        any)
+            source+=("$filename::$url")
+            sha256sums+=("$digest")
+            ;;
+        x86_64|aarch64)
+            declare -n arch_sources="source_$platform" arch_digests="sha256sums_$platform"
+            arch_sources+=("$filename::$url")
+            arch_digests+=("$digest")
+            unset -n arch_sources arch_digests
+            ;;
+        *) continue ;;
+    esac
+    noextract+=("$filename")
+done < "$startdir/../style-x-inputs.tsv"
+
+build() {
+    local checkout
+    checkout=$(realpath "$startdir/../../..")
+    "$startdir/../assemble-style-x.sh" "$srcdir/style-x" \
+        "${RYOKU_STYLE_X_INIR:-$checkout/../iNiR}" \
+        "${RYOKU_STYLE_X_INIR_HUB:-$checkout/local/inir-hub}" "$srcdir"
+}
+
+package() {
+    install -d "$pkgdir/opt/ryoku"
+    cp -a "$srcdir/style-x" "$pkgdir/opt/ryoku/style-x"
+    install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
+    install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
+        "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
+    install -d "$pkgdir/usr/share/code-zero"
+    gpg --batch --yes --dearmor --output "$pkgdir/usr/share/code-zero/release.gpg" "$startdir/release-key.asc"
+}

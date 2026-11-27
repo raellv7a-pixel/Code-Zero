@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
@@ -293,6 +294,50 @@ func TestClipPersistence(t *testing.T) {
 	}
 }
 
+func TestClipTopicPayloadMetadata(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	if err := os.Mkdir(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "full clipboard text: " + strings.Repeat("x", 250)
+	s := &clipState{topic: newStateTopic(), stateDir: dir, dataDir: dataDir}
+	before := time.Now().UnixMilli()
+	s.ingest("text/plain", []byte(body))
+
+	readFrame := func(s *clipState) clipEntry {
+		t.Helper()
+		var frame struct {
+			Entries []clipEntry `json:"entries"`
+		}
+		if err := json.Unmarshal(s.topic.last, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if len(frame.Entries) != 1 {
+			t.Fatalf("frame has %d entries, want 1", len(frame.Entries))
+		}
+		return frame.Entries[0]
+	}
+	entry := readFrame(s)
+	if entry.At < before || entry.At > time.Now().UnixMilli() {
+		t.Errorf("entry timestamp = %d, want recent milliseconds", entry.At)
+	}
+	if filepath.Dir(entry.PayloadPath) != dataDir {
+		t.Fatalf("payload path %q is not in %q", entry.PayloadPath, dataDir)
+	}
+	if got, err := os.ReadFile(entry.PayloadPath); err != nil || string(got) != body {
+		t.Errorf("payload read from topic path did not match the full clip: %v", err)
+	}
+
+	reloaded := &clipState{topic: newStateTopic(), stateDir: dir, dataDir: dataDir}
+	reloaded.load()
+	reloaded.publish()
+	if restored := readFrame(reloaded); restored.At != entry.At || restored.PayloadPath != entry.PayloadPath {
+		t.Errorf("restored timestamp/path = %d %q, want %d %q",
+			restored.At, restored.PayloadPath, entry.At, entry.PayloadPath)
+	}
+}
+
 func TestClipCopyReadsPayloadFromDisk(t *testing.T) {
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
@@ -429,7 +474,7 @@ func TestClipLoadKeepsNewestStarsWithinBudget(t *testing.T) {
 		s.writeData(hash, data)
 		s.entries = append([]*clipEntry{{
 			ID: uint64(i), Kind: "binary", Mime: "application/octet-stream",
-			Size: 40 << 20, Starred: true, hash: hash, ts: time.Unix(int64(i), 0),
+			Size: 40 << 20, Starred: true, hash: hash, At: time.Unix(int64(i), 0).UnixMilli(),
 		}}, s.entries...)
 		s.nextID = uint64(i)
 	}

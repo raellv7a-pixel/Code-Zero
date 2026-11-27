@@ -1,0 +1,292 @@
+--- a/modules/iris/bar/IrisBar.qml
++++ b/modules/iris/bar/IrisBar.qml
+@@ -996,7 +996,8 @@
+                 }
+                 property bool islandEdgeIntent: false
+                 readonly property bool islandWants: barWindow.expanded || barWindow.pinned || barWindow.editHere || GlobalStates.widgetEditMode
+-                    || (islandLoader.item?.feedback ?? false) || (islandLoader.item?.eventShown ?? false)
++                    || (islandLoader.item?.dropActive ?? false)
++                    || (islandLoader.item?.feedback ?? false) || (islandLoader.item?.eventShown ?? false)
+                     || (islandLoader.item?.morphing ?? false) || stage.cardPresent
+                     || (controlCentreLoader.item?.present ?? false)
+                 readonly property bool islandRevealed: !barWindow.islandAutoHide
+@@ -1021,7 +1022,8 @@
+                 Timer { id: islandRevealDwell; interval: 110; onTriggered: barWindow.islandEdgeIntent = true }
+                 Timer { id: islandHideDelay; interval: 420
+                     onTriggered: if (!barWindow.pointerNearIsland) barWindow.islandEdgeIntent = false }
+-                mask: barWindow.canvasSuppressed || barWindow.carded ? emptyRegion
++                // An outbound Shelf drag must be able to reach the application below this layer.
++                mask: Shelf.draggingOut || barWindow.canvasSuppressed || barWindow.carded ? emptyRegion
+                     : barWindow.pinned || stage.cardArmed || (controlCentreLoader.item?.armed ?? false)
+                         || (dockLoader.item?.menuOpen ?? false) || (spotlightLoader.item?.armed ?? false)
+                         || (galleryLoader.item?.armed ?? false) || (orbitLoader.item?.armed ?? false)
+--- a/modules/iris/bar/IrisIsland.qml
++++ b/modules/iris/bar/IrisIsland.qml
+@@ -362,7 +362,51 @@
+     // arrival transform that item, and a scene point kept their scale once they dropped (11-02: after edit mode the Island
+     // and its bubbles stayed drawn where the card had them). Not QsWindow.contentItem: on qs-rs that is the Qt root above
+     // the transform, so a shape read during the card was scaled twice (11-07: a bubble welded into the Island's side).
+-    function chassisBody(): var {
++    // Both bodies already have their own Wayland input regions. Accept drops there, not on
++    // the transparent full-screen bar canvas or only on the collapsed face.
++    component ShelfDropArea: DropArea {
++        readonly property bool ready: Shelf.enabled && Shelf.loaded && !Shelf.draggingOut
++        anchors.fill: parent
++        enabled: ready
++        onEntered: drag => {
++            const files = drag.hasUrls
++            if (!(drag.supportedActions & Qt.CopyAction) || (!files && !drag.hasText)) {
++                drag.accepted = false
++                return
++            }
++            drag.accept(Qt.CopyAction)
++            root.dropFiles = files
++            root.dropCount = 1
++            if (!root.expanded) {
++                root.dropHover = true
++                dropSpring.restart()
++            }
++        }
++        onExited: { root.dropHover = false; dropSpring.stop() }
++        onDropped: drop => {
++            root.dropHover = false
++            dropSpring.stop()
++            // Read the advertised URIs only on drop, not through the portal while hovering.
++            const raw = drop.formats.includes("text/uri-list") ? drop.getDataAsString("text/uri-list") : ""
++            const urls = raw.length > 0 ? raw.split(/\r?\n/).filter(url => !url.startsWith("#")) : drop.urls
++            const files = drop.hasUrls ? Shelf.keepUrls(urls) : 0
++            const kept = files || (drop.hasText && Shelf.keepText(drop.text) ? 1 : 0)
++            if (!kept) {
++                drop.accepted = false
++                return
++            }
++            drop.accept(Qt.CopyAction)
++            if (root.dropOpened) {
++                root.dropOpened = false
++                root.pinned = true
++            } else if (!root.expanded && root.noticeOn("shelf")) {
++                root.showEvent("check", IrisStyle.accent, Translation.tr("On the Shelf"), files > 0
++                    ? (kept === 1 ? Translation.tr("1 file") : Translation.tr("%1 files").arg(kept)) : Translation.tr("Text"), 1, "kept")
++            }
++        }
++    }
++
++    function chassisBody(): var {
+         const p = chassis.mapToItem(root.QsWindow.window?.contentItem, chassis.leftInset, chassis.topInset)
+         return { x: p.x, y: p.y, width: root.vertical ? chassis.across : chassis.width,
+             height: root.vertical ? chassis.height : chassis.bodyHeight }
+@@ -696,7 +740,7 @@
+     readonly property bool sinkMuted: Audio.sink?.audio?.muted ?? false
+     onSinkMutedChanged: if (root.sinkMuted && !root.feedback && root.noticeOn("silent")) root.showEvent("notifications_off", IrisStyle.danger, Translation.tr("Silent"), "", -1, "silent")
+     // A screenshot just taken: its picture as a card at the end; a tap opens it.
+-    readonly property var latestShot: Shelf.items.find(item => item.origin === "shot") ?? null
++    readonly property var latestShot: Shelf.latestShot
+     property string shownShot: ""
+     onLatestShotChanged: {
+         const shot = root.latestShot
+@@ -705,7 +749,7 @@
+         const first = root.shownShot.length === 0
+         root.shownShot = shot.path
+         if (!fresh || first && !eventsWarm.ready || !root.noticeOn("screenshot")) return
+-        root.eventImage = "file://" + shot.path
++        root.eventImage = Shelf.thumbOf(shot)
+         root.showEvent("screenshot_region", IrisStyle.identity.blue, Translation.tr("Screenshot saved"), String(shot.name ?? ""), -1, "shot")
+     }
+     property int lastRecordingSeconds: 0
+@@ -810,7 +854,9 @@
+     readonly property bool editingDesktop: GlobalStates.widgetEditMode
+         && root.targetScreen?.name === GlobalStates.focusedScreen?.name
+     // A file held over the Island (AirDrop's radar): what it carries, and the Shelf it lands on if it waits there.
+-    property bool dropHover: false
++    property bool dropHover: false
++    readonly property bool dropActive: chassisDrop.containsDrag || extensionDrop.containsDrag
++    property bool dropOpened: false
+     property int dropCount: 0
+     property bool dropFiles: true
+     Timer {
+@@ -817,6 +863,10 @@
+         id: dropSpring
+         interval: 1100
+-        onTriggered: if (root.dropHover) { root.dropHover = false; root.openPage("shelf", true) }
++        onTriggered: if (root.dropHover && root.dropActive) {
++            root.dropHover = false
++            root.dropOpened = true
++            root.openPage("shelf", false)
++        }
+     }
+     Connections {
+         target: IrisState
+@@ -1084,7 +1134,7 @@
+     }
+     Timer { id: nudgeBack; interval: 40; onTriggered: root.paintNudge = 1 }
+ 
+-    readonly property bool pointerOnIsland: chassisHover.hovered || extensionHover.hovered
++    readonly property bool pointerOnIsland: chassisHover.hovered || extensionHover.hovered || root.dropActive
+         || leftSatellite.hovered || rightSatellite.hovered || auxiliarySatellite.hovered
+     property point dwellAnchor: Qt.point(-1000, -1000)
+     property bool pointerHeld: false
+@@ -1280,9 +1330,10 @@
+     onExpandedChanged: {
+         if (!root.expanded && root.page === "controls" && root.focusedOutput && IrisState.morphOwner !== "stage")
+             GlobalStates.controlPanelOpen = false
+-        if (!root.expanded) {
+-            root.pinned = false
+-            root.pageIntent = ""
++        if (!root.expanded) {
++            root.pinned = false
++            root.dropOpened = false
++            root.pageIntent = ""
+             pageIntentExpiry.stop()
+             if (root.pointerOnIsland) root.hoverArmed = false
+         }
+@@ -2034,35 +2085,7 @@
+             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+             onWheel: event => root.applyWheel(event)
+         }
+-        // A file or some text dragged over the Island opens the Shelf; let go and it stays there.
+-        DropArea {
+-            anchors.fill: parent
+-            enabled: Config.options?.shelf?.enable ?? true
+-            // Only what the shelf keeps (local files, words): anything else passes on untouched.
+-            onEntered: drag => {
+-                const urls = drag.hasUrls ? drag.urls.filter(url => String(url).startsWith("file://")) : []
+-                if (urls.length === 0 && !(drag.hasText && drag.text.trim().length > 0)) { drag.accepted = false; return }
+-                drag.accept(Qt.CopyAction)
+-                root.dropFiles = urls.length > 0
+-                root.dropCount = Math.max(1, urls.length)
+-                if (root.expanded) return
+-                root.dropHover = true
+-                dropSpring.restart()
+-            }
+-            onExited: { root.dropHover = false; dropSpring.stop() }
+-            onDropped: drop => {
+-                root.dropHover = false
+-                dropSpring.stop()
+-                // A link from a browser carries no file: its words are kept instead.
+-                const kept = (drop.hasUrls ? Shelf.keepUrls(drop.urls) : 0) || (drop.hasText && Shelf.keepText(drop.text) ? 1 : 0)
+-                if (kept > 0) {
+-                    drop.accept(Qt.CopyAction)
+-                    if (!root.expanded && root.noticeOn("shelf"))
+-                        root.showEvent("check", IrisStyle.accent, Translation.tr("On the Shelf"),
+-                            root.dropFiles ? (kept === 1 ? Translation.tr("1 file") : Translation.tr("%1 files").arg(kept)) : Translation.tr("Text"), 1, "kept")
+-                } else drop.accepted = false
+-            }
+-        }
++        ShelfDropArea { id: chassisDrop }
+ 
+         Item {
+             id: islandResize
+@@ -3186,7 +3209,11 @@
+             : chassis.radius
+         color: IrisStyle.bodyClip
+         readonly property bool anchoredShape: (root.anchored || root.pagesHang) && !(root.inlinePages && root.extensionRole === "page")
+-        HoverHandler { id: extensionHover }
++        HoverHandler { id: extensionHover }
++        ShelfDropArea {
++            id: extensionDrop
++            enabled: ready && root.expanded && root.effectivePage === "shelf" && extension.anchoredShape
++        }
+         WheelHandler {
+             enabled: root.expanded
+             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+--- a/modules/iris/bar/island/IslandShelfPage.qml
++++ b/modules/iris/bar/island/IslandShelfPage.qml
+@@ -2,7 +2,8 @@
+ 
+ import QtQuick
+ import QtQuick.Layouts
+-import Quickshell
++import Quickshell
++import Quickshell.Io
+ import Quickshell.Widgets
+ import qs
+ import qs.services
+@@ -28,7 +29,44 @@
+     property string justCopied: ""
+ 
+     spacing: Math.round(12 * page.d)
+-    Component.onCompleted: Cliphist.refresh()
++
++    // Native drags carry the full clip, never its preview or an internal history URL.
++    // Screenshots and dropped files instead have real local paths the target can open.
++    function startDrag(item): void {
++        if (!item.path || Shelf.draggingOut) return
++        let mime = {}
++        if (item.origin === "copied" || item.kind === "text") {
++            payload.path = item.path
++            const bytes = payload.data()
++            payload.path = ""
++            if (!bytes.byteLength) return
++            mime[item.mime] = bytes
++        } else {
++            mime["text/uri-list"] = Shelf.uriOf(item.path) + "\r\n"
++        }
++        dragProxy.Drag.mimeData = mime
++        Shelf.draggingOut = true
++        try {
++            dragProxy.Drag.active = true
++            dragProxy.Drag.startDrag(Qt.CopyAction)
++        } finally {
++            dragProxy.Drag.active = false
++            dragProxy.Drag.mimeData = {}
++            Shelf.draggingOut = false
++        }
++    }
++
++    FileView {
++        id: payload
++        blockAllReads: true
++        printErrors: false
++    }
++    Item {
++        id: dragProxy
++        Drag.dragType: Drag.None
++        Drag.supportedActions: Qt.CopyAction
++        Drag.proposedAction: Qt.CopyAction
++    }
+ 
+     IrisSegmented {
+         Layout.fillWidth: true
+@@ -45,8 +83,9 @@
+ 
+     Flickable {
+         IrisScrollFeel {}
+-        id: view
+-        visible: page.shown.length > 0
++        id: view
++        acceptedButtons: Qt.NoButton
++        visible: page.shown.length > 0
+         Layout.fillWidth: true
+         // Three rows in view; more scroll.
+         Layout.preferredHeight: Math.min(grid.implicitHeight, page.tileHeight * 3 + page.gap * 2)
+@@ -68,7 +107,6 @@
+                     readonly property bool copiedNow: page.justCopied === tile.item.key
+                     width: page.tileWidth
+                     height: page.tileHeight
+-                    Component.onCompleted: Shelf.want(tile.item)
+ 
+                     readonly property color plateColor: tap.pressed ? IrisStyle.fillActive : hover.hovered ? IrisStyle.fillHover : IrisStyle.fillQuiet
+                     Rectangle {
+@@ -153,10 +191,18 @@
+                         MaterialSymbol { anchors.centerIn: parent; text: "check"; iconSize: Math.round(26 * page.d); color: IrisStyle.inkOnAccent }
+                     }
+ 
+-                    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+-                    TapHandler {
+-                        id: tap
+-                        gesturePolicy: TapHandler.WithinBounds
++                    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
++                    DragHandler {
++                        target: null
++                        acceptedButtons: Qt.LeftButton
++                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
++                        enabled: !pinKey.hovered && !dropKey.hovered
++                        onActiveChanged: if (active) page.startDrag(tile.item)
++                    }
++                    TapHandler {
++                        id: tap
++                        enabled: !pinKey.hovered && !dropKey.hovered
++                        gesturePolicy: TapHandler.DragThreshold
+                         onTapped: {
+                             Shelf.copy(tile.item)
+                             page.justCopied = tile.item.key

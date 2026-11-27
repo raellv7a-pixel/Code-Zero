@@ -39,20 +39,21 @@ const (
 )
 
 type clipEntry struct {
-	ID         uint64 `json:"id"`
-	Kind       string `json:"kind"` // "text" | "image" | "binary"
-	Mime       string `json:"mime"`
-	Size       int    `json:"size"`
-	Preview    string `json:"preview,omitempty"`
-	ThumbPath  string `json:"thumb,omitempty"`
-	ThumbW     int    `json:"thumbW,omitempty"`
-	ThumbH     int    `json:"thumbH,omitempty"`
-	W          int    `json:"w,omitempty"`
-	H          int    `json:"h,omitempty"`
-	Starred    bool   `json:"starred"`
-	hash       uint64
-	ts         time.Time
-	thumbBytes int
+	ID          uint64 `json:"id"`
+	Kind        string `json:"kind"` // "text" | "image" | "binary"
+	Mime        string `json:"mime"`
+	Size        int    `json:"size"`
+	Preview     string `json:"preview,omitempty"`
+	ThumbPath   string `json:"thumb,omitempty"`
+	ThumbW      int    `json:"thumbW,omitempty"`
+	ThumbH      int    `json:"thumbH,omitempty"`
+	W           int    `json:"w,omitempty"`
+	H           int    `json:"h,omitempty"`
+	Starred     bool   `json:"starred"`
+	At          int64  `json:"at"`                    // Unix milliseconds
+	PayloadPath string `json:"payloadPath,omitempty"` // private local file; valid while this entry exists
+	hash        uint64
+	thumbBytes  int
 }
 
 type clipState struct {
@@ -191,18 +192,19 @@ type persistedEntry struct {
 
 // writeData persists one entry's bytes once, keyed by content hash. Skipped when
 // persistence is off (dataDir empty, as in tests).
-func (s *clipState) writeData(hash uint64, data []byte) {
+func (s *clipState) writeData(hash uint64, data []byte) string {
 	if s.dataDir == "" {
-		return
+		return ""
 	}
 	p := s.dataPath(hash)
 	if _, err := os.Stat(p); err == nil {
-		return
+		return p
 	}
 	tmp := p + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, p)
+	if os.WriteFile(tmp, data, 0o600) == nil && os.Rename(tmp, p) == nil {
+		return p
 	}
+	return ""
 }
 
 // persistLocked writes the entry index atomically. The caller holds s.mu.
@@ -218,7 +220,7 @@ func (s *clipState) persistLocked() {
 		p.Entries = append(p.Entries, persistedEntry{
 			ID: e.ID, Kind: e.Kind, Mime: e.Mime, Size: e.Size, Preview: e.Preview,
 			ThumbPath: e.ThumbPath, ThumbW: e.ThumbW, ThumbH: e.ThumbH, W: e.W, H: e.H,
-			ThumbBytes: e.thumbBytes, Starred: e.Starred, Hash: e.hash, TS: e.ts.UnixNano(),
+			ThumbBytes: e.thumbBytes, Starred: e.Starred, Hash: e.hash, TS: e.At * int64(time.Millisecond),
 		})
 	}
 	raw, err := json.Marshal(p)
@@ -255,12 +257,13 @@ func (s *clipState) load() {
 	changed := false
 	var starredBytes int64
 	for _, pe := range p.Entries {
-		fi, err := os.Stat(s.dataPath(pe.Hash))
+		path := s.dataPath(pe.Hash)
+		fi, err := os.Stat(path)
 		if err != nil || fi.Size() == 0 {
 			continue
 		}
 		if pe.Kind != "text" && fi.Size() == clipMaxEntryBytes {
-			_ = os.Remove(s.dataPath(pe.Hash))
+			_ = os.Remove(path)
 			if pe.ThumbPath != "" {
 				_ = os.Remove(pe.ThumbPath)
 			}
@@ -270,7 +273,8 @@ func (s *clipState) load() {
 		e := &clipEntry{
 			ID: pe.ID, Kind: pe.Kind, Mime: pe.Mime, Size: pe.Size, Preview: pe.Preview,
 			ThumbPath: pe.ThumbPath, ThumbW: pe.ThumbW, ThumbH: pe.ThumbH, W: pe.W, H: pe.H,
-			Starred: pe.Starred, hash: pe.Hash, ts: time.Unix(0, pe.TS), thumbBytes: pe.ThumbBytes,
+			Starred: pe.Starred, At: time.Unix(0, pe.TS).UnixMilli(), PayloadPath: path,
+			hash: pe.Hash, thumbBytes: pe.ThumbBytes,
 		}
 		if e.Size <= 0 {
 			e.Size = int(fi.Size())
@@ -443,7 +447,7 @@ func (s *clipState) buildEntry(mime string, data []byte) *clipEntry {
 		W:       w,
 		H:       h,
 		hash:    clipHash(data),
-		ts:      time.Now(),
+		At:      time.Now().UnixMilli(),
 	}
 	if thumb != nil {
 		p := filepath.Join(s.cacheDir, fmt.Sprintf("thumb-%016x.png", e.hash))
@@ -508,7 +512,7 @@ func (s *clipState) dropOldestUnstarredLocked() {
 func (s *clipState) promoteLocked(id uint64) *clipEntry {
 	for i, e := range s.entries {
 		if e.ID == id {
-			e.ts = time.Now()
+			e.At = time.Now().UnixMilli()
 			s.entries = append(s.entries[:i], s.entries[i+1:]...)
 			s.entries = append([]*clipEntry{e}, s.entries...)
 			return e
@@ -563,7 +567,7 @@ func (s *clipState) ingest(mime string, data []byte) {
 		return
 	}
 	e := s.buildEntry(mime, data)
-	s.writeData(e.hash, data)
+	e.PayloadPath = s.writeData(e.hash, data)
 	s.mu.Lock()
 	s.pushLocked(e)
 	s.persistLocked()

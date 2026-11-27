@@ -27,6 +27,10 @@ all from one repository.
 
 </div>
 
+**Code-Zero / Style-X:** o canal do fork está na branch `code-zero/shell`.
+Veja as [releases assinadas](https://github.com/raellv7a-pixel/Code-Zero/releases)
+e o [guia de atualização e publicação](docs/style-x-updates.md).
+
 <img src="docs/media/showroom/blue-hour.webp" alt="A Ryoku desktop at blue hour: the bar along the top, a large clock on the wallpaper, nothing else asking for attention" width="100%" />
 
 <table>

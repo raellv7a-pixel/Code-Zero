@@ -135,7 +135,7 @@ func TestLivePowerProfilesFrame(t *testing.T) {
 	defer conn.Close()
 	p := &powerProfilesState{
 		conn:  conn,
-		obj:   conn.Object(ppBusName, dbus.ObjectPath(ppPath)),
+		obj:   powerProfilesBusObject{conn.Object(ppBusName, dbus.ObjectPath(ppPath))},
 		topic: newStateTopic(),
 	}
 	sub := p.topic.subscribe()

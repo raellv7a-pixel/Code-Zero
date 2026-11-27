@@ -92,6 +92,11 @@ func ipcCallN(config, target, fn string, args ...string) string {
 	for i := 0; i < 10; i++ {
 		out, err = exec.Command("qs", argv...).CombinedOutput()
 		if err == nil {
+			if config == "shell" && target == "shell" && (fn == "openSurface" || fn == "openRyokuSettings") {
+				if result := strings.TrimSpace(string(out)); strings.HasPrefix(result, "err style-x: ") {
+					return result
+				}
+			}
 			return "ok"
 		}
 		time.Sleep(150 * time.Millisecond)

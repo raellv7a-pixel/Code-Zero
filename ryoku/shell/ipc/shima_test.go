@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	wm "ryoku-wm"
 )
 
 func shimaTestDaemon(t *testing.T, style string) *daemon {
@@ -48,6 +50,52 @@ func TestShimaSelectionUsesInstalledRuntime(t *testing.T) {
 	t.Setenv("NIRI_SOCKET", "")
 	if key, _ := d.desktopSelection(); key != "native" {
 		t.Fatal("non-Niri session selected Shima")
+	}
+}
+
+func TestStyleXPreviewRequiresIsolatedRuntimeAndPreservesSettings(t *testing.T) {
+	d := shimaTestDaemon(t, "iris")
+	launcher := shimaTestLauncher(t)
+	t.Setenv("RYOKU_SHIMA_UPSTREAM", "0")
+	d.wmc = wm.OpenNamed(wm.ProviderHyprland)
+	t.Setenv("RYOKU_IRIS_DEV_ROOT", "/preview/upstream")
+	t.Setenv("RYOKU_IRIS_DEV_LAUNCHER", launcher)
+	if key, _ := d.desktopSelection(); key != "native" {
+		t.Fatalf("ordinary runtime selected %q", key)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "/run/p")
+	key, path := d.desktopSelection()
+	if key != styleXDevSelectionPrefix+launcher || path != launcher {
+		t.Fatalf("isolated runtime selected %q, %q", key, path)
+	}
+	d.fallbackDesktop(&desktopRun{key: key}, "preview failure")
+	if selected, _ := d.desktopSelection(); selected != "native" {
+		t.Fatalf("failed preview restarted: %q", selected)
+	}
+	raw, err := os.ReadFile(d.settings.path)
+	if err != nil || string(raw) != `{"barStyle":"iris","keep":{"value":42}}` {
+		t.Fatalf("fallback changed settings: %s (%v)", raw, err)
+	}
+}
+
+func TestStyleXPilotFallbackPreservesSettings(t *testing.T) {
+	d := shimaTestDaemon(t, "iris")
+	if err := d.settings.patch("styleXRuntime", json.RawMessage(`"pilot"`)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(d.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeShimaRoot.Store(styleXPilotRoot)
+	t.Cleanup(func() { activeShimaRoot.Store("") })
+	d.fallbackDesktop(&desktopRun{key: styleXPilotKey}, "pilot failure")
+	if got := d.dispatch("bar runtime"); got != "embedded" || !d.shimaBlocked {
+		t.Fatalf("fallback runtime = %q, blocked = %t", got, d.shimaBlocked)
+	}
+	after, err := os.ReadFile(d.settings.path)
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("fallback rewrote preferences: %s (%v)", after, err)
 	}
 }
 

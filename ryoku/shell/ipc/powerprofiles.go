@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +33,25 @@ const (
 type powerProfilesObject interface {
 	GetProperty(string) (dbus.Variant, error)
 	Call(string, dbus.Flags, ...any) *dbus.Call
+}
+
+// The provider can hang during D-Bus activation on a cold boot. Bound each
+// request so a missing power profile never prevents the desktop from starting.
+type powerProfilesBusObject struct {
+	bus dbus.BusObject
+}
+
+func (o powerProfilesBusObject) GetProperty(name string) (dbus.Variant, error) {
+	property := strings.TrimPrefix(name, ppIface+".")
+	var value dbus.Variant
+	err := o.Call(propertiesInterface+".Get", 0, ppIface, property).Store(&value)
+	return value, err
+}
+
+func (o powerProfilesBusObject) Call(method string, flags dbus.Flags, args ...any) *dbus.Call {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return o.bus.CallWithContext(ctx, method, flags, args...)
 }
 
 // powerProfilesState holds the one system-bus connection and the topic the
@@ -65,7 +86,7 @@ func (d *daemon) startPowerProfiles() {
 	}
 	p := &powerProfilesState{
 		conn:  conn,
-		obj:   conn.Object(ppBusName, dbus.ObjectPath(ppPath)),
+		obj:   powerProfilesBusObject{conn.Object(ppBusName, dbus.ObjectPath(ppPath))},
 		topic: d.registerTopic("powerprofiles"),
 	}
 	d.pp = p
@@ -259,7 +280,7 @@ var openDirectPowerProfiles = func() (*powerProfilesState, func(), error) {
 	}
 	p := &powerProfilesState{
 		conn: conn,
-		obj:  conn.Object(ppBusName, dbus.ObjectPath(ppPath)),
+		obj:  powerProfilesBusObject{conn.Object(ppBusName, dbus.ObjectPath(ppPath))},
 	}
 	return p, func() { conn.Close() }, nil
 }

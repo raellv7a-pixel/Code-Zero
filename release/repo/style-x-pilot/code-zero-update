@@ -1,0 +1,175 @@
+#!/usr/bin/python3 -I
+"""Check the signed Style-X channel or install the exact reviewed release."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+ORIGIN = "https://github.com/raellv7a-pixel/Code-Zero/releases"
+PACKAGE = "ryoku-style-x-pilot"
+KEYRING = "/usr/share/code-zero/release.gpg"
+SIGNER = "E8837C21F19B66BCBE2101CB4953581BDC44A140"
+ARCHES = {"x86_64", "aarch64"}
+MAX_PACKAGE = 128 * 1024 * 1024
+VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+-[0-9]+\Z")
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+REVISION = re.compile(r"[0-9a-f]{40}\Z")
+PACMAN_CONFIG = "[options]\nArchitecture = auto\nSigLevel = Required\nLocalFileSigLevel = Required\n"
+INSTALL_ENV = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": "/root"}
+
+
+class UpdateError(Exception):
+    pass
+
+
+def run(*args):
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                            timeout=300, env=INSTALL_ENV if os.geteuid() == 0 else None)
+    if result.returncode:
+        detail = result.stderr.decode(errors="replace").strip()
+        raise UpdateError(detail or f"{Path(args[0]).name} saiu com código {result.returncode}.")
+    return result.stdout
+
+
+def fetch(url, path, limit):
+    run("/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
+        "--connect-timeout", "10", "--max-time", "120", "--max-filesize", str(limit),
+        "--output", str(path), url)
+    if path.stat().st_size > limit:
+        raise UpdateError("O arquivo publicado excede o limite do canal.")
+
+
+def verify(directory, signature, *, output=None, package=None):
+    args = ["/usr/bin/gpgv", "--homedir", str(directory), "--keyring", KEYRING, "--status-fd", "1"]
+    if output is not None:
+        args.extend(("--output", str(output)))
+    args.append(str(signature))
+    if package is not None:
+        args.append(str(package))
+    records = [line.split() for line in run(*args).decode().splitlines() if line.startswith("[GNUPG:] ")]
+    if not any(len(fields) == 12 and fields[1] == "VALIDSIG" and fields[-1] == SIGNER for fields in records) \
+            or any(fields[1] in {"EXPKEYSIG", "EXPSIG", "REVKEYSIG", "KEYEXPIRED"} for fields in records):
+        raise UpdateError("A assinatura não pertence a uma chave de release válida do Code-Zero.")
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def read_release(directory, signed_path):
+    body = directory / "release.json"
+    verify(directory, signed_path, output=body)
+    manifest = json.loads(body.read_bytes())
+    if not isinstance(manifest, dict) or type(manifest.get("schema")) is not int \
+            or manifest["schema"] != 1 or manifest.get("package") != PACKAGE:
+        raise UpdateError("Manifesto de atualização inválido.")
+    version, tag, notes, revision, assets = (manifest.get(field) for field in
+                                             ("version", "tag", "notes", "revision", "assets"))
+    if not matches(VERSION, version) or tag != f"style-x-{version}" \
+            or not matches(REVISION, revision) or not isinstance(notes, str) \
+            or not notes.strip() or len(notes.encode()) > 12000 \
+            or not isinstance(assets, dict) or not assets or assets.keys() - ARCHES:
+        raise UpdateError("Dados da release inválidos.")
+    for arch, asset in assets.items():
+        if not isinstance(asset, dict) \
+                or asset.get("name") != f"{PACKAGE}-{version}-{arch}.pkg.tar.zst" \
+                or not matches(DIGEST, asset.get("sha256")) \
+                or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
+            raise UpdateError("Pacote da release inválido.")
+    return manifest
+
+
+def sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def installed_version():
+    return run("/usr/bin/pacman", "-Q", PACKAGE).decode().split()[1]
+
+
+def newer(version, installed):
+    return int(run("/usr/bin/vercmp", version, installed)) > 0
+
+
+def check(directory):
+    installed = installed_version()
+    signed = directory / "code-zero.asc"
+    fetch(f"{ORIGIN}/latest/download/{signed.name}", signed, 64 * 1024)
+    release = read_release(directory, signed)
+    version = release["version"]
+    state = "current"
+    if newer(version, installed):
+        state = "available" if os.uname().machine in release["assets"] else "unsupported"
+    print(json.dumps({"state": state, "installed": installed, "version": version,
+                      "tag": release["tag"], "notes": release["notes"], "digest": sha256(signed)}))
+
+
+def install(directory, tag, digest):
+    signed = directory / "code-zero.asc"
+    base = f"{ORIGIN}/download/{tag}"
+    fetch(f"{base}/{signed.name}", signed, 64 * 1024)
+    if sha256(signed) != digest:
+        raise UpdateError("A release mudou após a consulta. Verifique as atualizações novamente.")
+    release = read_release(directory, signed)
+    if release["tag"] != tag:
+        raise UpdateError("A versão publicada não corresponde à selecionada.")
+    asset = release["assets"].get(os.uname().machine)
+    if asset is None:
+        raise UpdateError("A release não oferece pacote para esta arquitetura.")
+    with open("/run/code-zero-update.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise UpdateError("Já existe uma instalação do Style-X em andamento.") from exc
+        if not newer(release["version"], installed_version()):
+            raise UpdateError("A versão selecionada já foi instalada ou é mais antiga.")
+        package = directory / asset["name"]
+        signature = package.with_name(f"{package.name}.sig")
+        fetch(f"{base}/{package.name}", package, asset["size"])
+        fetch(f"{base}/{signature.name}", signature, 16 * 1024)
+        if package.stat().st_size != asset["size"] or sha256(package) != asset["sha256"]:
+            raise UpdateError("O pacote baixado não corresponde ao manifesto assinado.")
+        verify(directory, signature, package=package)
+        config = directory / "pacman.conf"
+        config.write_text(PACMAN_CONFIG)
+        expected = f'{PACKAGE} {release["version"]}'
+        if run("/usr/bin/pacman", "--config", str(config), "-Qp", str(package)).decode().strip() != expected:
+            raise UpdateError("O nome ou a versão interna do pacote é diferente da release.")
+        # No repositories in this configuration: never synchronize or pull dependencies.
+        update = subprocess.run(("/usr/bin/pacman", "--config", str(config), "-U",
+                                 "--noconfirm", "--", str(package)), stdin=subprocess.DEVNULL,
+                                env=INSTALL_ENV)
+        if update.returncode or installed_version() != release["version"]:
+            raise UpdateError("O Pacman não confirmou a instalação da versão selecionada.")
+
+
+def main(args):
+    is_check = args == ["check"]
+    is_install = (len(args) == 3 and args[0] == "install" and args[1].startswith("style-x-")
+                  and matches(VERSION, args[1].removeprefix("style-x-")) and matches(DIGEST, args[2]))
+    if not (is_check or is_install):
+        raise UpdateError("Uso: code-zero-update check | code-zero-update install TAG SHA256")
+    if is_install and os.geteuid() != 0:
+        raise UpdateError("A instalação exige autorização do sistema (pkexec).")
+    with tempfile.TemporaryDirectory(prefix="code-zero-update-", dir="/var/tmp" if is_install else None) as tmp:
+        if is_check:
+            check(Path(tmp))
+        else:
+            install(Path(tmp), *args[1:])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (UpdateError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"Code-Zero: {error}", file=sys.stderr)
+        sys.exit(1)

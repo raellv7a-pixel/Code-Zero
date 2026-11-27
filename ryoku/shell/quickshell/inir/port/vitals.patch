@@ -1,0 +1,151 @@
+--- a/services/ResourceUsage.qml
++++ b/services/ResourceUsage.qml
+@@ -89,4 +89,4 @@
+         id: detectGpuUsageSource
+-        // Select the backend only for the device chosen by inir-accel detect-sensors.
++        // Select the backend only for the device chosen by detect_sensors.py.
+         command: ["bash", "-c", `
+             if [ "$1" = "0x10de" ] && command -v nvidia-smi >/dev/null 2>&1; then
+@@ -117,4 +117,7 @@
+         }
+-        onExited: { root._gpuBackendReady = true; if (root._runningRequested) root._pollSensors(); }
++        onExited: {
++            root._gpuBackendReady = true;
++            if (root._runningRequested) root._pollGpuSensors();
++        }
+     }
+ 
+@@ -189,9 +192,11 @@
+     }
+     function updateGpuTempHistory() {
++        if (gpuTemp <= 0) return;
+         const next = [...gpuTempHistory, gpuTempPercentage];
+         if (next.length > historyLength) next.shift();
+         gpuTempHistory = next;
+     }
+     function updateCpuTempHistory() {
++        if (cpuTemp <= 0) return;
+         const next = [...cpuTempHistory, Math.max(0, Math.min(1, cpuTemp / 100))];
+         if (next.length > historyLength) next.shift();
+@@ -281,10 +286,21 @@
+         fileStat.reload();
+         fileCpuInfo.reload();
+         fileCpuInfo.text();
+-        if (root._cpuTempPath !== "") { fileCpuTemp.reload(); fileCpuTemp.text(); }
++        root._pollCpuTemperature();
++        root._pollGpuSensors();
++    }
++
++    function _pollCpuTemperature(): void {
++        if (root._cpuTempPath === "") return;
++        fileCpuTemp.reload();
++        fileCpuTemp.text();
++    }
++
++    function _pollGpuSensors(): void {
++        if (!root._gpuBackendReady) return;
+         if (!(Config.options?.resources?.monitorGpu ?? true)) {
+             root._clearGpu();
+         } else if (root._dGpuRuntimeStatusPath !== "") {
+             fileDGpuRuntimeStatus.reload();
+             fileDGpuRuntimeStatus.text();
+         } else {
+@@ -527,5 +543,5 @@
+     Process {
+         id: detectTempSensors
+-        command: [Quickshell.shellPath("scripts/lib/accel-run"), "detect-sensors"]
++        command: ["python3", Quickshell.shellPath("scripts/detect_sensors.py")]
+         stdout: SplitParser {
+             onRead: line => {
+@@ -543,5 +559,8 @@
+             }
+         }
+-        onExited: { detectGpuUsageSource.running = true; }
++        onExited: {
++            if (root._runningRequested) root._pollCpuTemperature();
++            if (root._gpuDevice !== "") detectGpuUsageSource.running = true;
++        }
+     }
+ 
+--- a/modules/iris/bar/island/IslandDesktopPage.qml
++++ b/modules/iris/bar/island/IslandDesktopPage.qml
+@@ -872,8 +872,10 @@
+             readonly property bool polling: page.current && page.island.visualExpanded
+             property bool holdingSensors: false
+-            onPollingChanged: {
++            function syncPolling(): void {
+                 if (polling && !holdingSensors) { ResourceUsage.keepAlive(vitals); holdingSensors = true }
+                 else if (!polling && holdingSensors) { ResourceUsage.releaseKeepAlive(vitals); holdingSensors = false }
+             }
++            onPollingChanged: vitals.syncPolling()
++            Component.onCompleted: vitals.syncPolling()
+             Component.onDestruction: if (holdingSensors) ResourceUsage.releaseKeepAlive(vitals)
+ 
+@@ -886,5 +888,5 @@
+                 // delegate, so the rings jumped instead of moving and each tick paid for four new rows.
+                 Repeater {
+-                    model: ["cpu", "memory", "heat", "disk"]
++                    model: ["cpu", "memory", "temperature", "disk"]
+                     RowLayout {
+                         id: vital
+@@ -895,11 +897,15 @@
+                             ? { label: Translation.tr("Memory"), glyph: "memory_alt", level: ResourceUsage.memoryUsedPercentage, value: Math.round(ResourceUsage.memoryUsedPercentage * 100), unit: "%", warn: 0.85 }
+-                            : vital.modelData === "heat"
+-                            ? { label: Translation.tr("Heat"), glyph: "device_thermostat", level: ResourceUsage.tempPercentage, value: ResourceUsage.maxTemp, unit: "°", warn: ResourceUsage.tempWarningThreshold / 100 }
++                            : vital.modelData === "temperature"
++                            ? { label: Translation.tr("Temperature"), glyph: "device_thermostat", level: ResourceUsage.tempPercentage,
++                                value: ResourceUsage.maxTemp > 0 ? ResourceUsage.maxTemp : "—",
++                                unit: ResourceUsage.maxTemp > 0 ? "°C" : "",
++                                warn: ResourceUsage.tempWarningThreshold / 100, available: ResourceUsage.maxTemp > 0 }
+                             : { label: Translation.tr("Disk"), glyph: "hard_drive", level: ResourceUsage.diskUsedPercentage, value: Math.round(ResourceUsage.diskUsedPercentage * 100), unit: "%", warn: 0.9 }
+                         readonly property real level: Math.max(0, Math.min(1, Number(vital.reading.level) || 0))
+                         readonly property color tint: vital.level >= vital.reading.warn ? IrisStyle.danger : IrisStyle.accent
+                         Layout.fillWidth: true
+                         Layout.preferredWidth: 1
+                         spacing: 6 * IrisStyle.density
+-                        Accessible.name: vital.reading.label + ", " + vital.reading.value + vital.reading.unit
++                        Accessible.name: vital.reading.label + ", " + (vital.reading.available === false
++                            ? Translation.tr("Unavailable") : vital.reading.value + vital.reading.unit)
+                         Item { Layout.fillWidth: true }
+--- a/modules/iris/sidebar/IrisSidebarSection.qml
++++ b/modules/iris/sidebar/IrisSidebarSection.qml
+@@ -1504,5 +1504,6 @@
+                         { label: Translation.tr("CPU"), level: ResourceUsage.cpuUsage, value: Math.round(ResourceUsage.cpuUsage * 100) + "%", warn: 0.85 },
+                         { label: Translation.tr("Memory"), level: ResourceUsage.memoryUsedPercentage, value: Math.round(ResourceUsage.memoryUsedPercentage * 100) + "%", warn: 0.85 },
+-                        { label: Translation.tr("Heat"), level: ResourceUsage.tempPercentage, value: ResourceUsage.maxTemp + "°", warn: ResourceUsage.tempWarningThreshold / 100 },
++                        { label: Translation.tr("Temperature"), level: ResourceUsage.tempPercentage,
++                            value: ResourceUsage.maxTemp > 0 ? ResourceUsage.maxTemp + "°C" : "—", warn: ResourceUsage.tempWarningThreshold / 100 },
+                         { label: Translation.tr("Disk"), level: ResourceUsage.diskUsedPercentage, value: Math.round(ResourceUsage.diskUsedPercentage * 100) + "%", warn: 0.9 }
+                     ]
+--- a/modules/iris/stage/IrisCardContent.qml
++++ b/modules/iris/stage/IrisCardContent.qml
+@@ -567,6 +567,9 @@
+                     { label: Translation.tr("Memory"), glyph: "memory_alt", level: ResourceUsage.memoryUsedPercentage, value: Math.round(ResourceUsage.memoryUsedPercentage * 100), unit: "%",
+                         detail: ResourceUsage.kbToGbString(ResourceUsage.memoryUsed) + " / " + ResourceUsage.maxAvailableMemoryString, warn: 0.85, tint: IrisStyle.identity.yellow },
+-                    { label: Translation.tr("Heat"), glyph: "device_thermostat", level: ResourceUsage.tempPercentage, value: ResourceUsage.maxTemp, unit: "°C",
+-                        detail: Translation.tr("Warns at %1°").arg(ResourceUsage.tempWarningThreshold), warn: ResourceUsage.tempWarningThreshold / 100, tint: IrisStyle.identity.orange },
++                    { label: Translation.tr("Temperature"), glyph: "device_thermostat", level: ResourceUsage.tempPercentage,
++                        value: ResourceUsage.maxTemp > 0 ? ResourceUsage.maxTemp : "—", unit: ResourceUsage.maxTemp > 0 ? "°C" : "",
++                        detail: ResourceUsage.maxTemp > 0 ? Translation.tr("Warns at %1°").arg(ResourceUsage.tempWarningThreshold) : Translation.tr("Unavailable"),
++                        warn: ResourceUsage.tempWarningThreshold / 100, tint: IrisStyle.identity.orange,
++                        available: ResourceUsage.maxTemp > 0 },
+                     { label: Translation.tr("Disk"), glyph: "hard_drive", level: ResourceUsage.diskUsedPercentage, value: Math.round(ResourceUsage.diskUsedPercentage * 100), unit: "%",
+                         detail: Translation.tr("%1 GB free").arg(Math.round((ResourceUsage.diskTotal - ResourceUsage.diskUsed) / 1e9)), warn: 0.9, tint: IrisStyle.identity.blue },
+@@ -594,6 +597,7 @@
+                         radius: root.plateRadius
+                         color: meter.warned ? IrisStyle.tintFill(IrisStyle.danger) : IrisStyle.fillQuiet
+-                        Accessible.name: meter.modelData.label + ", " + meter.modelData.value + meter.modelData.unit
++                        Accessible.name: meter.modelData.label + ", " + (meter.modelData.available === false
++                            ? meter.modelData.detail : meter.modelData.value + meter.modelData.unit)
+                         ColumnLayout {
+                             id: meterBody
+                             anchors.left: parent.left
+--- a/modules/iris/preview/scenes/IslandPageScene.qml
++++ b/modules/iris/preview/scenes/IslandPageScene.qml
+@@ -310,5 +310,5 @@
+                                             : [{ glyph: "memory", value: Math.round(ResourceUsage.cpuUsage * 100) + "%" },
+                                                 { glyph: "memory_alt", value: Math.round(ResourceUsage.memoryUsedPercentage * 100) + "%" },
+-                                                { glyph: "device_thermostat", value: ResourceUsage.maxTemp + "°" },
++                                                { glyph: "device_thermostat", value: ResourceUsage.maxTemp > 0 ? ResourceUsage.maxTemp + "°C" : "—" },
+                                                 { glyph: "hard_drive", value: Math.round(ResourceUsage.diskUsedPercentage * 100) + "%" }]
+                                         ColumnLayout {

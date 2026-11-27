@@ -1,0 +1,1526 @@
+#!/usr/bin/env bash
+# Assemble the pinned Style-X payload from local inputs; do not install or start it.
+set -euo pipefail
+umask 022
+
+readonly inir_revision=8b5f92a763f02a39f9081675cca7abef5f6832f8
+readonly hub_revision=d3808141bf8eb714961bded9304d9392557692c4
+readonly family_source=families/iris
+readonly family_destination=modules/iris
+
+usage() {
+  printf 'Usage: %s TARGET [INIR_CHECKOUT [INIR_HUB_CHECKOUT [INPUT_DIR]]]\n' "${0##*/}"
+  printf 'TARGET must be new, with an existing parent outside Git worktrees or ignored by Ryoku Git.\n'
+  printf 'By default, sources are ../iNiR and local/inir-hub relative to the Ryoku checkout.\n'
+  printf 'INPUT_DIR defaults to local/style-x-inputs; see style-x-inputs.tsv for URLs and hashes.\n'
+}
+
+fail() {
+  printf '%s: %s\n' "${0##*/}" "$*" >&2
+  exit 1
+}
+
+if [[ "${1:-}" == --help ]]; then
+  usage
+  exit 0
+fi
+if (( $# < 1 || $# > 4 )); then
+  usage >&2
+  exit 2
+fi
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+inir=${2:-"$root/../iNiR"}
+hub=${3:-"$root/local/inir-hub"}
+inputs=${4:-"$root/local/style-x-inputs"}
+arch=$(uname -m)
+case "$arch" in
+  x86_64|aarch64) ;;
+  *) fail "no pinned Style-X colour solver for $arch" ;;
+esac
+while read -r platform digest filename _; do
+  [[ "$platform" == any || "$platform" == "$arch" ]] || continue
+  (cd -- "$inputs" && printf '%s  %s\n' "$digest" "$filename" | sha256sum --check --status) ||
+    fail "missing or mismatched $inputs/$filename (see release/repo/style-x-inputs.tsv)"
+done < "$root/release/repo/style-x-inputs.tsv"
+parent=$(realpath -e -- "$(dirname -- "$1")")
+target="$parent/$(basename -- "$1")"
+
+# Use local Git objects, never a dirty checkout, a replacement, or a promisor remote.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ATTR_NOSYSTEM=1
+export LC_ALL=C
+[[ -d "$parent" ]] || fail "not a directory: $parent"
+if [[ "$parent" == "$root" || "$parent" == "$root/"* ]]; then
+  [[ $(git -C "$parent" rev-parse --show-toplevel) == "$root" ]] &&
+    git -C "$root" check-ignore -q -- "$parent" &&
+    git -C "$root" check-ignore -q -- "$target" ||
+    fail "destination and its parent must be ignored by Ryoku Git: $target"
+elif git -C "$parent" rev-parse --git-dir >/dev/null 2>&1; then
+  fail "destination must be outside other Git worktrees: $parent"
+fi
+[[ ! -e "$target" && ! -L "$target" ]] || fail "destination already exists: $target"
+
+extract_pin() {
+  local checkout=$1 revision=$2 destination=$3
+  shift 3
+  [[ $(git -C "$checkout" cat-file -t "$revision" 2>/dev/null) == commit ]] ||
+    fail "commit $revision is unavailable in local checkout $checkout"
+  git -C "$checkout" -c core.attributesFile=/dev/null -c tar.umask=0022 \
+    archive --format=tar "$revision" -- "$@" |
+    tar -x --no-same-owner -C "$destination"
+}
+stage=$(mktemp -d -- "$parent/.style-x.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+base="$stage/inir"
+plugins="$stage/hub"
+payload="$stage/payload"
+mkdir -- "$base" "$plugins"
+extract_pin "$inir" "$inir_revision" "$base"
+extract_pin "$hub" "$hub_revision" "$plugins" "$family_source"
+
+[[ $(<"$base/VERSION") == 3.1.2 ]] || fail 'unexpected iNiR version'
+family="$plugins/$family_source"
+jq -e --arg provides "$family_destination" \
+  '.id == "iris" and .kind == "family" and .version == "2.33.87" and .provides == $provides' \
+  "$family/plugin.json" >/dev/null || fail 'unexpected iRiS family manifest'
+# The Hub's root MIT license only applies to its tools and templates.
+jq -e '.license == "GPL-3.0-only"' "$family/hub.json" >/dev/null ||
+  fail 'unexpected iRiS family license'
+
+source "$base/sdata/lib/runtime-payload.sh"
+runtime_payload copy --root "$base" --target "$payload"
+# The copy policy omits the root QML module descriptor and GPL license and notice.
+cp -p -- "$base/qmldir" "$base/LICENSE" "$base/NOTICE" "$payload/"
+[[ ! -e "$payload/$family_destination" && ! -L "$payload/$family_destination" ]] ||
+  fail "base payload already contains $family_destination"
+cp -a -- "$family" "$payload/$family_destination"
+port="$root/ryoku/shell/quickshell/inir/port"
+patch --batch --forward --fuzz=0 -p1 -d "$payload" < "${port%/port}/patches/style-x-orbit.patch" > /dev/null ||
+  fail 'could not apply the Style-X Orbit port'
+patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/shelf.patch" > /dev/null ||
+  fail 'could not apply the Style-X Shelf port'
+patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/vitals.patch" > /dev/null ||
+  fail 'could not apply the Style-X Vitals port'
+install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" "$payload/scripts/detect_sensors.py"
+
+# Keep stock services for private compositor APIs. Neutral Style-X surfaces
+# consume the Code-Zero provider and persist dock pins via the shell daemon.
+mkdir -- "$payload/ryokuPort"
+accel="inir-accel-0.1.6-$arch"
+mkdir -- "$payload/ryokuPort/bin" "$payload/ryokuPort/licenses" "$payload/ryokuPort/fonts"
+tar -xOf "$inputs/$accel.tar.gz" "$accel/inir-accel" > "$payload/ryokuPort/bin/inir-accel"
+chmod 755 "$payload/ryokuPort/bin/inir-accel"
+for license in LICENSE LICENSE-GPL; do
+  tar -xOf "$inputs/$accel.tar.gz" "$accel/$license" > "$payload/ryokuPort/licenses/inir-accel.$license"
+done
+unzip -p "$inputs/roboto-flex-fonts.zip" 'roboto-flex-fonts/fonts/variable/*.ttf' > "$payload/ryokuPort/fonts/RobotoFlex.ttf"
+printf '%s  %s\n' a55c1e67f6dcf27f2bb71dc3e4c03d3abcbc5054411aac943b2f94985195825e \
+  "$payload/ryokuPort/fonts/RobotoFlex.ttf" | sha256sum --check --status ||
+  fail 'unexpected Roboto Flex variable font'
+install -m 644 -- "$inputs/"{Gabarito,Oxanium}.ttf "$payload/ryokuPort/fonts/"
+install -m 644 -- "$inputs/"{RobotoFlex,Gabarito,Oxanium}.OFL.txt "$payload/ryokuPort/licenses/"
+install -m 644 -- "$root/NOTICE" "$payload/NOTICE.Code-Zero"
+install -m 644 -- "$port/Shelf.qml" "$payload/services/deferred/Shelf.qml"
+install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Clipboard.qml" "$payload/ryokuPort/RyokuClipboard.qml"
+install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"IrisNetwork{Settings,Wifi,Bluetooth,Hotspot,Phone,IpEditor,Secret,Import,Vpn}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"Iris{ProfileSettings,ProfileTransfer,ImportSettings,RashinSettings,FastfetchSettings,FastfetchEmblems,FastfetchModules,FastfetchPreview,StoreSettings}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"{PrismOrganization.js,IrisDisplayTransaction.qml} "$payload/ryokuPort/"
+install -m 644 -- "$port/"Prism{Category,Subnav}.qml "$payload/$family_destination/prism/parts/"
+printf '%s\n' 'PrismCategory 1.0 PrismCategory.qml' 'PrismSubnav 1.0 PrismSubnav.qml' \
+  >> "$payload/$family_destination/prism/parts/qmldir"
+install -d -- "$payload/ryokuPort/ryokuSettings/"{Singletons,schema,lib}
+install -m 644 -- "$root/ryoku/hub/quickshell/Singletons/"{Host,Settings,ProviderSchema,NetworkTopic}.qml \
+  "$payload/ryokuPort/ryokuSettings/Singletons/"
+printf '%s\n' 'singleton Host Host.qml' 'singleton Settings Settings.qml' \
+  'singleton ProviderSchema ProviderSchema.qml' \
+  'singleton NetworkTopic NetworkTopic.qml' \
+  > "$payload/ryokuPort/ryokuSettings/Singletons/qmldir"
+install -m 644 -- "$root/ryoku/hub/quickshell/schema/"{WindowSettings,InputPage,GlobalPage,RecordingPage}.js \
+  "$payload/ryokuPort/ryokuSettings/schema/"
+install -m 644 -- "$root/ryoku/hub/quickshell/pages/lib/arrange.js" "$payload/ryokuPort/ryokuSettings/lib/"
+install -m 644 -- "$root/ryoku/hub/quickshell/Combos.js" "$payload/ryokuPort/ryokuSettings/lib/"
+install -m 644 -- "$root/ryoku/hub/quickshell/barstudio/Subshells.js" "$payload/ryokuPort/ryokuSettings/lib/"
+native_wall="$root/ryoku/shell/quickshell/shell/modules/wallpaper"
+install -d -- "$payload/ryokuPort/nativeWallpaper/Singletons"
+cp -- "$native_wall/"{Wallpaper.qml,WallpaperFrame.qml,WallpaperFramedPlane.qml,Backdrop.qml,ScenePointer.qml,reveal.frag.qsb} \
+  "$payload/ryokuPort/nativeWallpaper/"
+cp -- "$native_wall/Singletons/"{Motion.qml,qmldir,OverviewBackdropConfig.qml} "$payload/ryokuPort/nativeWallpaper/Singletons/"
+cp -a -- "$native_wall/skwd" "$payload/ryokuPort/nativeWallpaper/"
+install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Polkit.qml" "$payload/ryokuPort/RyokuPolkit.qml"
+install -m 755 -- "$root/ryoku/wm/hyprland/style-x-launch.py" "$payload/launch"
+install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/SessionActions.qml" "$payload/ryokuPort/RyokuSessionActions.qml"
+printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
+  'singleton IrisDockPins 1.0 IrisDockPins.qml' 'IrisShellIpc 1.0 IrisShellIpc.qml' \
+  'singleton RyokuClipboard 1.0 RyokuClipboard.qml' \
+  'singleton RyokuPolkit 1.0 RyokuPolkit.qml' \
+  'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
+  'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
+  'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
+  'singleton IrisRyokuSettingsState 1.0 IrisRyokuSettingsState.qml' \
+  'singleton IrisShellSettings 1.0 IrisShellSettings.qml' \
+  'singleton IrisDisplaySettings 1.0 IrisDisplaySettings.qml' \
+  'singleton IrisDesktopSettings 1.0 IrisDesktopSettings.qml' \
+  'singleton IrisDesktopLists 1.0 IrisDesktopLists.qml' \
+  'singleton IrisPowerSettings 1.0 IrisPowerSettings.qml' \
+  'singleton IrisAnimationSettings 1.0 IrisAnimationSettings.qml' \
+  'singleton IrisRecordingSettings 1.0 IrisRecordingSettings.qml' \
+  'singleton IrisDictationSettings 1.0 IrisDictationSettings.qml' \
+  'singleton IrisNetworkSettings 1.0 IrisNetworkSettings.qml' \
+  'singleton IrisProfileSettings 1.0 IrisProfileSettings.qml' \
+  'singleton IrisImportSettings 1.0 IrisImportSettings.qml' \
+  'singleton IrisFastfetchSettings 1.0 IrisFastfetchSettings.qml' \
+  'singleton IrisRashinSettings 1.0 IrisRashinSettings.qml' \
+  'singleton IrisStoreSettings 1.0 IrisStoreSettings.qml' \
+  'IrisNetworkWifi 1.0 IrisNetworkWifi.qml' \
+  'IrisNetworkBluetooth 1.0 IrisNetworkBluetooth.qml' \
+  'IrisNetworkHotspot 1.0 IrisNetworkHotspot.qml' \
+  'IrisNetworkPhone 1.0 IrisNetworkPhone.qml' \
+  'IrisNetworkVpn 1.0 IrisNetworkVpn.qml' \
+  'singleton IrisShortcutSettings 1.0 IrisShortcutSettings.qml' \
+  'IrisShortcutCapture 1.0 IrisShortcutCapture.qml' \
+  'IrisShortcutBinding 1.0 IrisShortcutBinding.qml' \
+  'singleton IrisUpdateSettings 1.0 IrisUpdateSettings.qml' \
+  'singleton IrisCodeZeroUpdates 1.0 IrisCodeZeroUpdates.qml' \
+  'singleton IrisLockSettings 1.0 IrisLockSettings.qml' \
+  'singleton IrisWallpaperSettings 1.0 IrisWallpaperSettings.qml' \
+  'IrisDesktopDocument 1.0 IrisDesktopDocument.qml' \
+  'IrisDesktopTransaction 1.0 IrisDesktopTransaction.qml' \
+  'IrisDisplayTransaction 1.0 IrisDisplayTransaction.qml' \
+  'IrisDesktopInputChoices 1.0 IrisDesktopInputChoices.qml' > "$payload/ryokuPort/qmldir"
+python3 - "$payload" "$port/pt_BR" <<'PY'
+from pathlib import Path
+import json
+import re
+import sys
+
+payload = Path(sys.argv[1])
+family = payload / "modules/iris"
+
+def patch(relative, changes, *, replace_service=False, port_import=True, root=family):
+    path = root / relative
+    text = path.read_text()
+    if replace_service:
+        if "NiriService." not in text:
+            raise SystemExit(f"{path}: missing NiriService calls")
+        text = text.replace("NiriService.", "IrisWm.")
+    if port_import:
+        changes = [("import qs.services\n", "import qs.services\nimport qs.ryokuPort\n"), *changes]
+    for old, new in changes:
+        if text.count(old) != 1:
+            raise SystemExit(f"{path}: expected unique overlay anchor: {old!r}")
+        text = text.replace(old, new, 1)
+    path.write_text(text)
+
+patch("bar/island/IslandBarZones.qml", [
+    ("CompositorService.isNiri && !zones.taken(kind)", "IrisWm.windowWorkspaceMap && !zones.taken(kind)"),
+    ("ws.is_active || used[i] || i < all.length - 1",
+     'ws.is_active || used[i] || IrisWm.workspaceModel !== "dynamic" || i < all.length - 1'),
+], replace_service=True)
+patch("bar/island/IslandDesktopPage.qml", [
+    ("property var workspaces: CompositorService.isNiri", "property var workspaces: IrisWm.windowWorkspaceMap"),
+], replace_service=True)
+patch("bar/island/IslandWorkspaces.qml", [
+    ("anchors.rightMargin: Math.round(10 * strip.d)", "anchors.rightMargin: overview.visible ? Math.round(10 * strip.d) : 0"),
+    ("visible: card.canBring", "visible: card.canBring && IrisWm.moveWindowWithoutFollow"),
+    ("id: overview\n", "id: overview\n        visible: IrisWm.nativeOverview\n"),
+    ("implicitWidth: Math.round(58 * strip.d)", "implicitWidth: visible ? Math.round(58 * strip.d) : 0"),
+], replace_service=True)
+patch("bar/IrisBar.qml", [
+    ("import qs.services\n", "import qs.services\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ("    function islandAllowed(screen: var): bool {\n",
+     '    function islandAllowed(screen: var): bool {\n        if (!RyokuUi.Tokens.barEnabledFor(screen?.name ?? "")) return false\n'),
+    ("CompositorService.isNiri && GameMode.hasFullscreenOnOutput(chassisShown.screenName)", "IrisWm.hasFullscreenOnOutput(chassisShown.screenName)"),
+    ('fullscreenHere: GameMode.hasFullscreenOnOutput(barWindow.screen?.name ?? "")',
+     'fullscreenHere: IrisWm.hasFullscreenOnOutput(barWindow.screen?.name ?? "")'),
+    ("NiriService.currentOutput ||", "IrisWm.currentOutput ||"),
+    ("const output = NiriService.currentOutput", "const output = IrisWm.currentOutput"),
+    ('''if (!(root.options?.revealOnEmpty ?? true) || !CompositorService.isNiri) return false
+                    const active = (NiriService.allWorkspaces ?? []).find(ws => ws.output === barWindow.screen?.name && ws.is_active)
+                    return active !== undefined && !(NiriService.windows ?? []).some(w => w.workspace_id === active.id)''',
+     '''return (root.options?.revealOnEmpty ?? true) && IrisWm.workspaceIsEmpty(barWindow.screen?.name ?? "")'''),
+    ('''    // The update overlay is Material's; under iRiS its details live in the New iNiR card.
+    Connections {
+        target: ShellUpdates
+        function onOverlayOpenChanged(): void {
+            if (!ShellUpdates.overlayOpen) return
+            ShellUpdates.closeOverlay()
+            if (!ShellUpdates.hasUpdate && !ShellUpdates.isUpdating) {
+                GlobalStates.openSettingsAt("about", "")
+                return
+            }
+            IrisState.bubbleCardRequest = ""
+            IrisState.bubbleCardRequest = "shellUpdate"
+        }
+    }
+''', ""),
+    ('''TaskbarApps.togglePin(appId)
+                const lower = appId.toLowerCase()
+                return (Config.options?.apps?.pinned ?? []).some(p => String(p).toLowerCase() === lower) ? "pinned" : "unpinned"''',
+     '''if (!IrisDockPins.ready) return "Dock settings unavailable"
+                return TaskbarApps.togglePin(appId) ? "pin requested" : "unpin requested"'''),
+])
+patch("bar/IrisIsland.qml", [
+    ('''fullscreenCovered: CompositorService.isNiri
+        && GameMode.hasFullscreenOnOutput(root.targetScreen?.name ?? "")
+        && !NiriService.inOverview''',
+     '''fullscreenCovered: IrisWm.hasFullscreenOnOutput(root.targetScreen?.name ?? "") && !IrisWm.inOverview'''),
+])
+patch("notificationPopup/IrisBanners.qml", [
+    ("CompositorService.isNiri && GameMode.hasFullscreenOnOutput(root.screenName) && !NiriService.inOverview",
+     "IrisWm.hasFullscreenOnOutput(root.screenName) && !IrisWm.inOverview"),
+])
+patch("onScreenDisplay/IrisOSD.qml", [
+    ('''fullscreen: CompositorService.isNiri
+        && GameMode.hasFullscreenOnOutput(root.screen?.name ?? "") && !NiriService.inOverview''',
+     '''fullscreen: IrisWm.hasFullscreenOnOutput(root.screen?.name ?? "") && !IrisWm.inOverview'''),
+])
+patch("dock/IrisDock.qml", [
+    ('''if (!root.revealOnEmpty || !CompositorService.isNiri) return false
+                const active = (NiriService.allWorkspaces ?? []).find(ws => ws.output === root.screen?.name && ws.is_active)
+                return active !== undefined && !(NiriService.windows ?? []).some(w => w.workspace_id === active.id)''',
+     '''return root.revealOnEmpty && IrisWm.workspaceIsEmpty(root.screen?.name ?? "")'''),
+    ('''fullscreenCovered: CompositorService.isNiri
+                && GameMode.hasFullscreenOnOutput(root.screen?.name ?? "")
+                && !NiriService.inOverview''',
+     '''fullscreenCovered: IrisWm.hasFullscreenOnOutput(root.screen?.name ?? "") && !IrisWm.inOverview'''),
+    ('(root.screen?.name ?? "") === (GlobalStates.focusedScreen?.name ?? "")',
+     '(root.screen?.name ?? "") === IrisWm.currentOutput'),
+    ('property string focusedAppId: String(NiriService.activeWindow?.app_id ?? "")',
+     'property string focusedAppId: String(IrisWm.activeWindow?.app_id ?? "")'),
+])
+patch("stage/IrisStage.qml", [
+    ('''if (!root.autoHide || !(root.options?.revealOnEmpty ?? true) || !CompositorService.isNiri) return false
+        const active = (NiriService.allWorkspaces ?? []).find(ws => ws.output === root.screenName && ws.is_active)
+        return active !== undefined && !(NiriService.windows ?? []).some(w => w.workspace_id === active.id)''',
+     '''return root.autoHide && (root.options?.revealOnEmpty ?? true) && IrisWm.workspaceIsEmpty(root.screenName)'''),
+])
+patch("components/IrisBubbleFace.qml", [
+    ('String(NiriService.keyboardLayoutNames[NiriService.currentKeyboardLayoutIndex] ?? "")', "IrisWm.keyboardLayout"),
+    ("(NiriService.allWorkspaces ?? []).filter", "IrisWm.allWorkspaces.filter"),
+    ("readonly property int count: Updates.count", "readonly property int count: IrisCodeZeroUpdates.available ? 1 : 0"),
+    ('root.kind === "updates" ? Updates.count : 0', 'root.kind === "updates" && IrisCodeZeroUpdates.available ? 1 : 0'),
+])
+patch("critical/IrisVerbs.qml", [
+    ("NiriService.focusWorkspaceDown()", "IrisWm.focusWorkspaceDown()"),
+    ("NiriService.focusWorkspaceUp()", "IrisWm.focusWorkspaceUp()"),
+])
+patch("services/TaskbarApps.qml", [
+    ("        function onPinnedChanged() { root.scheduleAppsRebuild() }\n", ""),
+    ('''    Connections {
+        target: CompositorService''',
+     '''    Connections {
+        target: IrisDockPins
+        function onPinsChanged() { root.scheduleAppsRebuild() }
+    }
+
+    Connections {
+        target: CompositorService'''),
+    ("const pinned = Config.options?.apps?.pinned ?? []", "const pinned = IrisDockPins.pins"),
+    ('''Config.setNestedValue(["apps", "pinned"], next)''', '''IrisDockPins.setPins(next)
+        return !exists'''),
+    ("const pinnedApps = Config.options?.apps?.pinned ?? []", "const pinnedApps = IrisDockPins.pins"),
+], root=payload)
+patch("dock/IrisDockOrder.qml", [
+    ("(Config.options?.apps?.pinned ?? []).some", "IrisDockPins.pins.some"),
+    ("Array.from(Config.options?.apps?.pinned ?? [])", "IrisDockPins.pins"),
+    ('''Config.setNestedValue(["apps", "pinned"], rest)''', "IrisDockPins.setPins(rest)"),
+])
+patch("settings/IrisDockPinned.qml", [
+    ("(Config.options?.apps?.pinned ?? []).map(String)", "IrisDockPins.pins.map(String)"),
+    ('Config.setNestedValue("apps.pinned", next)', "IrisDockPins.setPins(next)"),
+    ('Config.setNestedValue("apps.pinned", rest)', "IrisDockPins.setPins(rest)"),
+    ('property string keyed: ""', '''property string keyed: ""
+    onPinnedChanged: if (keyed.length) root.refocus(keyed)'''),
+])
+patch("orbit/IrisOrbit.qml", [
+    ("    onVisibleChanged: if (!visible) root.query = \"\"\n",
+     '''    Connections {
+        target: IrisState
+        function onOrbitQueryChanged(): void {
+            if (!root.wanted || !IrisState.orbitQuery.length) return;
+            root.query = IrisState.orbitQuery;
+            IrisState.orbitQuery = "";
+            root.focusMatch(root.bestMatch());
+            root.focusInput();
+        }
+    }
+
+    onVisibleChanged: if (!visible) root.query = ""
+'''),
+], port_import=False)
+patch("services/Battery.qml", [
+    ('Config.options?.battery?.chargeLimit?.enable ?? false', 'false'),
+    ('Config.options?.battery?.low ?? 20', 'IrisShellSettings.batteryAlerts.warningPercent ?? 25'),
+    ('Config.options?.battery?.critical ?? 10', 'IrisShellSettings.batteryAlerts.criticalPercent ?? 10'),
+    ('if (!root.isLowAndNotCharging || root.isCriticalAndNotCharging) return',
+     'if (!root.isLowAndNotCharging || root.isCriticalAndNotCharging || IrisShellSettings.batteryAlerts.enabled === false || IrisShellSettings.batteryAlerts.warningEnabled === false) return'),
+    ('if (!root.isCriticalAndNotCharging) return',
+     'if (!root.isCriticalAndNotCharging || IrisShellSettings.batteryAlerts.enabled === false || IrisShellSettings.batteryAlerts.criticalEnabled === false) return'),
+], root=payload)
+patch("modules/shared/background/Background.qml", [
+    ("HyprlandData.windowList.filter(win => win.monitor == monitor?.id && win.workspace.id >= 0)",
+     "(HyprlandData.windowList ?? []).filter(win => win.monitor == monitor?.id && (win.workspace?.id ?? -1) >= 0)"),
+], root=payload, port_import=False)
+patch("services/DesktopWidgetLayout.qml", [
+    ("import qs.modules.common\n", "import qs.modules.common\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ("        const rawConfigured = Config.options?.background?.widgets?.screenList ?? []",
+     "        if (!RyokuUi.Tokens.widgetsEnabledFor(name)) return false\n        const rawConfigured = Config.options?.background?.widgets?.screenList ?? []"),
+], root=payload, port_import=False)
+patch("style/IrisStyle.qml", [
+    ("import qs.modules.common\n", "import qs.modules.common\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ("readonly property real settingsDensity: root.density",
+     "readonly property real settingsDensity: root.density * RyokuUi.Tokens.uiScaleFor(IrisWm.currentOutput)"),
+    ('''            .concat(["Medium", "Bold", "ExtraBold"].map(weight => root.ownFace(`archivo/ArchivoSemiExpanded-${weight}`)))''',
+     '''            .concat(["Medium", "Bold", "ExtraBold"].map(weight => root.ownFace(`archivo/ArchivoSemiExpanded-${weight}`)))
+            .concat(["RobotoFlex", "Gabarito", "Oxanium"].map(face => Quickshell.shellPath(`ryokuPort/fonts/${face}.ttf`)))'''),
+])
+patch("style/IrisWashi.qml", [
+    ('    readonly property string cachePath: `${Directories.stateUserPath}/generated/iris-washi.json`',
+     '''    readonly property string cacheDir: `${Directories.genericCachePath}/ryoku/style-x`
+    readonly property string cachePath: `${root.cacheDir}/iris-washi.json`'''),
+    ('''            primary: root.appsWearPalette ? String(root.wallpaperSeeds?.primary ?? "") : root.hex(Appearance.colors.colPrimary),
+            secondary: root.appsWearPalette ? String(root.wallpaperSeeds?.secondary ?? "") : root.hex(Appearance.colors.colSecondary),
+            tertiary: root.appsWearPalette ? String(root.wallpaperSeeds?.tertiary ?? "") : root.hex(Appearance.colors.colTertiary),
+            background: root.appsWearPalette ? String(root.wallpaperSeeds?.background ?? root.hex(Appearance.m3colors.m3background))
+                : root.hex(Appearance.m3colors.m3background)''',
+     '''            primary: root.hex(Appearance.colors.colPrimary),
+            secondary: root.hex(Appearance.colors.colSecondary),
+            tertiary: root.hex(Appearance.colors.colTertiary),
+            background: root.hex(Appearance.m3colors.m3background)'''),
+    ('''    // While the apps wear this palette, the Material colours are its own output: the wallpaper's seeds come from the
+    // generator's record of them (iris-seeds.json), or "theme" would read back the accent it handed over.
+    readonly property bool appsWearPalette: !root.followsTheme && String(ThemeService.currentTheme ?? "auto") === "auto"
+        && Boolean(root.appearance?.materialForApps ?? true)
+    readonly property var wallpaperSeeds: {
+        try { return JSON.parse(root.seedsFile.text()) } catch (e) { return null }
+    }
+    readonly property FileView seedsFile: FileView {
+        path: `${Directories.stateUserPath}/generated/iris-seeds.json`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: this.reload()
+    }
+
+''', ""),
+    ('''        solver.command = [Quickshell.shellPath("scripts/lib/accel-run"), "washi", "--request", root.requestJson, "--out", root.cachePath]''',
+     '''        solver.command = ["sh", "-c", 'umask 077; { [ -d "$1" ] || mkdir -p -- "$1"; } && exec "$2" washi --request "$3" --out "$4"',
+            "sh", root.cacheDir, Quickshell.shellPath("ryokuPort/bin/inir-accel"), root.requestJson, root.cachePath]'''),
+], port_import=False)
+patch("settings/IrisThemes.qml", [
+    ('''        { path: "iris.appearance.preset", fallback: "iris" },''',
+     '''        { path: "iris.appearance.preset", fallback: "iris" },
+        { path: "iris.appearance.theme.rim", fallback: true },
+        { path: "iris.appearance.theme.edges", fallback: "light" },'''),
+], port_import=False)
+patch("ShellIrisPanelsImpl.qml", [
+    ('''    DeferredPanelLoader {
+        identifier: "irisLock"
+        extraCondition: Config.options?.iris?.modules?.lock ?? true
+        component: Lock {}
+    }
+
+''', ""),
+    ('''    DeferredPanelLoader {
+        identifier: "irisPolkit"
+        extraCondition: Config.options?.iris?.modules?.polkit ?? true
+        component: IrisPolkit {}
+    }''', '''    IrisPolkit {}'''),
+], port_import=False)
+patch("polkit/FullscreenPolkitWindow.qml", [
+    ("target: PolkitService", "target: RyokuPolkit"),
+    ("if (PolkitService.active)", "if (RyokuPolkit.active)"),
+    ("active: PolkitService.active", "active: RyokuPolkit.active"),
+    ("WlrKeyboardFocus.OnDemand", "WlrKeyboardFocus.Exclusive"),
+])
+patch("polkit/IrisPolkitContent.qml", [
+    ("property var service: PolkitService", "property var service: RyokuPolkit"),
+    ("!(root.service.flow?.responseVisible ?? false)", "!(root.service.echo ?? root.service.flow?.responseVisible ?? false)"),
+    ("    function submit(): void {", '''    readonly property bool canAnswer: root.service === RyokuPolkit
+        ? (RyokuPolkit.active && !RyokuPolkit.busy && RyokuPolkit.prompt.length > 0)
+        : root.service.interactionAvailable
+
+    function submit(): void {'''),
+    ("if (!root.service.interactionAvailable)\n            return", "if (!root.canAnswer)\n            return"),
+    ("        root.service.submit(input.text)", '''        const answer = input.text;
+        input.text = "";
+        root.service.submit(answer);'''),
+    ('''target: root.service === PolkitService ? PolkitService : null
+        function onInteractionAvailableChanged(): void {
+            if (!root.service.interactionAvailable)
+                return
+            input.text = ""
+            input.forceActiveFocus()
+        }''', '''target: root.service === RyokuPolkit ? RyokuPolkit : null
+        function onRefreshed(): void {
+            input.text = "";
+            if (root.canAnswer) input.forceActiveFocus();
+        }'''),
+    ('''text: root.service.batteryChargeLimitRequest ? "battery_charging_full" : "lock"''',
+     '''text: root.service === RyokuPolkit || !root.service.batteryChargeLimitRequest ? "lock" : "battery_charging_full"'''),
+    ('''text: root.service.actionLabel !== Translation.tr("Authentication")
+                    ? root.service.actionLabel : Translation.tr("Authentication required")''',
+     '''text: root.service === RyokuPolkit || root.service.actionLabel === Translation.tr("Authentication")
+                    ? Translation.tr("Authentication required") : root.service.actionLabel'''),
+    ("text: root.service.cleanMessage", '''textFormat: Text.PlainText
+                text: root.service === RyokuPolkit
+                    ? [RyokuPolkit.message, RyokuPolkit.info, RyokuPolkit.error].filter(Boolean).join("\\n")
+                    : root.service.cleanMessage'''),
+    ("                enabled: root.service.interactionAvailable\n                echoMode:", "                enabled: root.canAnswer\n                echoMode:"),
+    ("placeholderText: root.service.cleanPrompt", "placeholderText: root.service === RyokuPolkit ? RyokuPolkit.prompt : root.service.cleanPrompt"),
+    ("                    enabled: root.service.interactionAvailable", "                    enabled: root.canAnswer"),
+    ("    Component.onCompleted: root.shown = 1", '''    Component.onCompleted: {
+        root.shown = 1;
+        if (root.canAnswer) input.forceActiveFocus();
+    }'''),
+])
+patch("services/Idle.qml", [
+    ("if (!inhibit) _startSwayidleDelayed.start()", 'if (!inhibit && Quickshell.env("RYOKU_SHIMA_MANAGED") !== "1") _startSwayidleDelayed.start()'),
+], root=payload, port_import=False)
+patch("shell.qml", [
+    ("    property var _powerProfilePersistence: PowerProfilePersistence\n", ""),
+    ("    property var _fontSyncService\n", ""),
+    ("    property var _shellUpdatesService\n", ""),
+    ("    property var _autostartService\n", ""),
+    ("        root._shellUpdatesService = ShellUpdates\n", ""),
+    ("        root._autostartService = Autostart\n", ""),
+    ("        root._fontSyncService = FontSyncService\n", ""),
+    ("        FirstRunExperience.load();\n", ""),
+    ("        ConflictKiller.load();\n", ""),
+], root=payload, port_import=False)
+patch("services/qmldir", [
+    ("singleton ShellUpdates 1.0 ShellUpdates.qml\n", ""),
+    ("singleton Updates 1.0 Updates.qml\n", ""),
+], root=payload, port_import=False)
+for obsolete in ("services/ShellUpdates.qml", "services/Updates.qml",
+                 "modules/shared/shellUpdate/qmldir", "modules/shared/shellUpdate/ShellUpdateOverlay.qml"):
+    (payload / obsolete).unlink()
+patch("modules/shared/mascot/MascotCompanion.qml", [
+    ('''        if (Updates.available && Updates.count >= 25)
+            out.push({ key: "updates-waiting", pose: "package-lifter", edge: "right", arg: Updates.count })
+''', ""),
+    ("target: ShellUpdates", "target: IrisCodeZeroUpdates"),
+    ("function onHasUpdateChanged()", "function onAvailableChanged()"),
+    ("if (ShellUpdates.hasUpdate)", "if (IrisCodeZeroUpdates.available)"),
+], root=payload)
+patch("modules/common/ConfigOptions.qml", [
+    ("    property JsonObject updates: JsonObject {", '''    property JsonObject codeZeroUpdates: JsonObject {
+        property string interval: "hourly"
+        property bool notify: true
+    }
+    property JsonObject updates: JsonObject {'''),
+], root=payload, port_import=False)
+# The base-runtime migrations target a newer family schema than the pinned
+# iRiS controls and renderer still use.
+patch("modules/common/functions/ConfigMigrations.js", [
+    ('''    // Intensity moves every colour, not the widgets' alone, so it lives with the accent.
+    ["iris.widgets.vibrance", "iris.appearance.intensity"],
+''', ""),
+    ('''// Widget colour said more than it did: the solve took 78 % of Dark's and Ink's value and 68 % of Light's. The key
+// now holds what the widgets wear (widgetColour), so the person's widgets keep the colour they had.
+function _honestWidgets(obj) {
+    let changed = false;
+    for (const [mode, scale] of [["dark", 0.78], ["ink", 0.78], ["light", 0.68]]) {
+        const tune = _get(obj, "iris.appearance.tune." + mode);
+        if (!_isObject(tune) || tune.widgets === undefined) continue;
+        const value = Number(tune.widgets);
+        if (tune.widgetColour === undefined && Number.isFinite(value))
+            tune.widgetColour = Math.max(40, Math.min(160, Math.round(value * scale / 5) * 5));
+        delete tune.widgets;
+        changed = true;
+    }
+    return changed;
+}
+
+''', ""),
+    ("    changed = _honestWidgets(obj) || changed;\n", ""),
+], root=payload, port_import=False)
+patch("modules/common/Directories.qml", [
+    ('property string shellConfig: `${Directories.configPath}/illogical-impulse`',
+     'property string shellConfig: Quickshell.env("RYOKU_STYLE_X_CONFIG_DIR") || `${Directories.configPath}/illogical-impulse`'),
+    ('property string generatedMaterialThemePath: `${Directories.stateUserPath}/generated/colors.json`',
+     'property string generatedMaterialThemePath: `${Directories.genericCachePath}/ryoku/colors.json`'),
+], root=payload, port_import=False)
+patch("services/ThemeService.qml", [
+    ('readonly property bool defaultApplyExternal: !isStandaloneSettingsWindow',
+     'readonly property bool defaultApplyExternal: false'),
+    ('function applyCurrentTheme(applyExternal = defaultApplyExternal): void {',
+     'function applyCurrentTheme(): void {\n        const applyExternal = false;'),
+    ('''            // Force full regeneration from wallpaper (includes terminals, GTK, etc)
+            const themingPath = Wallpapers.currentThemingWallpaperPath()
+            const paletteType = Config.options?.appearance?.palette?.type ?? "auto"
+            const command = [Directories.wallpaperSwitchScriptPath, "--noswitch"]
+            if (paletteType !== "auto")
+                command.push("--type", paletteType)
+            if (themingPath && themingPath.length > 0)
+                command.push("--image", themingPath)
+            Quickshell.execDetached(command);''', "            MaterialThemeLoader.reapplyTheme();"),
+], root=payload, port_import=False)
+patch("services/MaterialThemeLoader.qml", [
+    ('readonly property bool defaultApplyExternal: (Quickshell.env("INIR_STANDALONE_WINDOW") ?? "") !== "1"',
+     'readonly property bool defaultApplyExternal: false'),
+    ("Appearance.m3colors.m3background.hslLightness < 0.5", "Qt.color(json.background).hslLightness < 0.5"),
+    ("        path: Qt.resolvedUrl(root.filePath)\n", "        path: Qt.resolvedUrl(root.filePath)\n        printErrors: false\n"),
+], root=payload, port_import=False)
+patch("modules/common/functions/Session.qml", [
+    ("import qs.services\n", "import qs.services\nimport qs.ryokuPort\n"),
+    ('''Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "lock", "activate"]);''',
+     '''RyokuSessionActions.run("lock");'''),
+    ('''if (Config.options?.idle?.lockBeforeSleep !== false) {
+            lock()
+            _suspendTimer.restart()
+        } else {
+            powerAction(["suspend"])
+        }''', '''RyokuSessionActions.run("suspend");'''),
+    ('''if (CompositorService.isNiri) {
+            NiriService.quit();
+            return;
+        }
+
+        closeAllWindows();
+        Quickshell.execDetached(["pkill", "-i", "Hyprland"]);''',
+     '''RyokuSessionActions.run("logout");'''),
+    ('''closeAllWindows();
+        powerAction(["poweroff"])''', '''RyokuSessionActions.run("shutdown");'''),
+    ('''closeAllWindows();
+        powerAction(["reboot"])''', '''RyokuSessionActions.run("reboot");'''),
+    ('''        closeAllWindows();
+        powerAction(["reboot", "--firmware-setup"])''',
+     '''        throw new Error("Style-X: firmware reboot is not supported by the session daemon");'''),
+    ('''        lock();
+        _hibernateMonitorsOffTimer.restart()
+        _hibernateTimer.restart()''',
+     '''        throw new Error("Style-X: hibernation is not supported by the session guard");'''),
+    ('''readonly property bool canHibernate: _hibernateCapability === "yes"''',
+     '''readonly property bool canHibernate: false'''),
+    ('''readonly property bool showHibernateAction: !hibernateCapabilityKnown || canHibernate''',
+     '''readonly property bool showHibernateAction: false'''),
+], root=payload, port_import=False)
+patch("background/IrisBackground.qml", [
+    ('''        // Fit and center leave bars:''', '''        IrisDesktopWallpaper { anchors.fill: parent; screen: panel.modelData }
+
+        // Fit and center leave bars:'''),
+    ("property bool externalWallpaper: AwwwBackend.supportsVisibleMainWallpaper(\n            panel.configuredPath, panel.fillMode, false, false)\n            && !Wallpapers.internalPreviewActive && !Wallpapers.glyphs",
+     "property bool externalWallpaper: true"),
+    ("visible: panel.gif && status", "visible: !panel.externalWallpaper && panel.gif && status"),
+    ('source: panel.gif ? "file://"', 'source: !panel.externalWallpaper && panel.gif ? "file://"'),
+    ("visible: panel.video\n                source: panel.video ?", "visible: !panel.externalWallpaper && panel.video\n                source: visible ?"),
+])
+patch("modules/shared/background/Background.qml", [
+    ('''                id: wallpaperContainer
+''', '''                id: wallpaperContainer
+                visible: false
+'''),
+    ('''            // Wallpaper container - used as reference for blur and widgets''', '''            IrisDesktopWallpaper {
+                id: nativeDesktopWallpaper
+                anchors.fill: parent
+                screen: bgRoot.screen
+                onWallpaperPathChanged: bgRoot.wallpaperLayerRevision++
+                onGradeUpdated: bgRoot.wallpaperLayerRevision++
+            }
+
+            // Wallpaper container - used as reference for blur and widgets'''),
+    ('''        readonly property Item wallpaperLayer: glyphsLoader.item
+            ?? (bgRoot.externalMainWallpaperActive ? null : textureLoader.item ?? wallpaperContainer)''',
+     '''        readonly property Item wallpaperLayer: glyphsLoader.item ?? nativeDesktopWallpaper'''),
+    ('''            // The family's texture over the wallpaper (its parts `wallpaper.leak`, `wallpaper.afterglow`).
+            FamilyPart {
+                id: textureLoader
+                z: 0.5
+                anchors.fill: wallpaperContainer
+                when: bgRoot.irisTextureActive && bgRoot._familyOwnsScreen
+                readonly property bool leak: bgRoot.irisTexture === "leak"
+                part: leak ? "wallpaper.leak" : "wallpaper.afterglow"
+                // The light alone never shows the picture: a video under it needs no redraw.
+                props: leak ? ({ source: wallpaperContainer, picture: bgRoot.wallpaperPathRaw,
+                        live: (bgRoot.wallpaperIsVideo || bgRoot.wallpaperIsGif) && Config.options?.iris?.appearance?.leak?.backdrop !== "light" })
+                    : ({ source: wallpaperContainer, live: bgRoot.wallpaperIsVideo || bgRoot.wallpaperIsGif })
+                Connections {
+                    target: textureLoader.item
+                    ignoreUnknownSignals: true
+                    function onShown(): void { bgRoot.wallpaperLayerRevision++ }
+                }
+            }
+
+''', ""),
+    ("(textureLoader.item ?? wallpaperContainer)", "nativeDesktopWallpaper"),
+    ("bgRoot.wallpaperIsVideo && videoWallpaper.shouldPlay && textureLoader.item === null", "nativeDesktopWallpaper.moving"),
+    ('''source: glyphsLoader.item ?? textureLoader.item ?? (bgRoot.wallpaperIsVideo ? videoWallpaper
+                            : bgRoot.wallpaperIsGif ? gifWallpaper : wallpaper)''',
+     '''source: bgRoot.wallpaperLayer'''),
+    ("screenName: bgRoot.screenName, wallpaperPath: bgRoot.wallpaperPath",
+     "screenName: bgRoot.screenName, wallpaperPath: nativeDesktopWallpaper.wallpaperPath"),
+], root=payload)
+patch("services/AwwwBackend.qml", [
+    ('''readonly property bool enabled: (Config.options?.background?.backend?.provider ?? "awww") === provider''',
+     '''readonly property bool enabled: false'''),
+], root=payload, port_import=False)
+patch("background/IrisDesktopActions.qml", [
+    ('run: screen => root.inir(["region", "screenshot"])',
+     'run: screen => Quickshell.execDetached(["ryoku-shell", "screenshot"])'),
+    ('Wallpapers.nextWallpaper(Appearance.m3colors.darkmode, screen)', 'IrisWallpaper.request("next", "", screen)'),
+    ('Wallpapers.nextWallpaper(Appearance.m3colors.darkmode, screenName)', 'IrisWallpaper.request("next", "", screenName)'),
+    ('''GlobalStates.wallpaperSelectorTargetMonitor = screenName
+                    GlobalActions.runLauncher(["wallpaperSelector", "toggle"])''',
+     '''IrisWallpaper.request("ui", "", screenName)'''),
+])
+patch("GlobalStates.qml", [
+    ("    onWallpaperSelectorOpenChanged: {\n", '''    onWallpaperSelectorOpenChanged: {
+        if (wallpaperSelectorOpen) {
+            IrisWallpaper.request("ui", "", wallpaperSelectorTargetMonitor || IrisWm.currentOutput);
+            wallpaperSelectorOpen = false;
+            return;
+        }
+'''),
+    ("    onWallpaperLauncherOpenChanged: {\n", '''    onWallpaperLauncherOpenChanged: {
+        if (wallpaperLauncherOpen) {
+            IrisWallpaper.request("ui", "", wallpaperSelectorTargetMonitor || IrisWm.currentOutput);
+            wallpaperLauncherOpen = false;
+            return;
+        }
+'''),
+    ("    onCoverflowSelectorOpenChanged: {\n", '''    onCoverflowSelectorOpenChanged: {
+        if (coverflowSelectorOpen) {
+            IrisWallpaper.request("ui", "", wallpaperSelectorTargetMonitor || IrisWm.currentOutput);
+            coverflowSelectorOpen = false;
+            return;
+        }
+'''),
+], root=payload)
+patch("services/Wallpapers.qml", [
+    ('''readonly property bool autoWallpaperEnabled: Config.options?.background?.autoWallpaper?.enable ?? false''',
+     '''readonly property bool autoWallpaperEnabled: false'''),
+    ("return root.currentThemingWallpaperPath()", "return root.desktopWallpaperPath()"),
+    ('''readonly property bool desktopShowsBackdrop: !root.activeOwnBackground && root.useBackdropWallpaper''',
+     '''readonly property bool desktopShowsBackdrop: false'''),
+    ('''        if (root.desktopShowsBackdrop)
+            return currentWallpaperPathForTarget("backdrop", monitorName)
+        const own = root.activeOwnBackground
+        const outputOwn = WallpaperListener.multiMonitorEnabled && monitorName
+            ? (WallpaperListener.effectivePerMonitor[monitorName]?.path ?? "") : ""
+        if (own && !(own.useMainWallpaper ?? true) && !outputOwn)
+            return own.wallpaperPath || currentMainWallpaperPath(monitorName)
+        return currentMainWallpaperPath(monitorName)''',
+     '''        return IrisWallpaper.currentPath(monitorName)'''),
+    ('''function currentMainWallpaperPath(monitorName = ""): string {
+        const targetMonitor = monitorName || (WallpaperListener.multiMonitorEnabled ? WallpaperListener.getFocusedMonitor() : "")
+        if (WallpaperListener.multiMonitorEnabled && targetMonitor) {
+            const data = WallpaperListener.effectivePerMonitor[targetMonitor] ?? null
+            if (data && data.path)
+                return data.path
+        }
+        return Config.options?.background?.wallpaperPath ?? ""''',
+     '''function currentMainWallpaperPath(monitorName = ""): string {
+        return IrisWallpaper.currentPath(monitorName)'''),
+    ('''const perMonitor = (Config.options?.background?.multiMonitor?.enable ?? false) ? monitorName : ""
+        selectProc.select(filePath, darkMode, perMonitor, target)''',
+     '''const path = FileUtils.trimFileProtocol(filePath);
+        if (path.length) IrisWallpaper.request("set", path, monitorName);'''),
+], root=payload)
+options = family / "settings/IrisOptions.qml"
+rows = options.read_text().splitlines(keepends=True)
+# Remove the old writers, including the multiline transition choices table.
+start = next(i for i, line in enumerate(rows) if 'group: "Wallpaper shuffle"' in line)
+end = next(i for i, line in enumerate(rows) if 'path: "iris.wallpaper.liveQuality"' in line) + 1
+rows[start:end] = [
+    '        { section: "wallpaper", group: "Library", label: "Manage wallpapers", kind: "action", button: "Open", run: () => { GlobalStates.settingsOverlayOpen = false; IrisWallpaper.request("ui", "", IrisWm.currentOutput) } },\n',
+]
+options.write_text("".join(line for line in rows if 'target: "places", group: "Wallpaper gallery"' not in line))
+patch("settings/IrisOptions.qml", [], port_import=True)
+
+# Prism is Style-X's settings surface. The original family components and
+# options are adapted from snowarch/inir-hub at hub_revision (GPL-3.0-only).
+patch("ShellIrisPanelsImpl.qml", [
+    ('''    // Prism, iRiS's Settings since 11-06: every area of iRiS Settings is a page of it.
+    readonly property bool prismOn: (Config.options?.iris?.appearance?.settingsPanel ?? "prism") === "prism"
+''', ""),
+    ("extraCondition: root.prismOn && !root.settingsWindowed", "extraCondition: !root.settingsWindowed"),
+    ("extraCondition: root.prismOn && root.settingsWindowed", "extraCondition: root.settingsWindowed"),
+    ('''    OnDemandPanelLoader {
+        identifier: "irisSettings"
+        requireEnabledPanel: false
+        open: GlobalStates.settingsOverlayOpen
+        // Only the host in use is kept: switching hosts builds the other once.
+        extraCondition: !root.prismOn && !root.settingsWindowed
+        keep: true
+        keepMs: root.settingsKeepMs
+        closeGraceMs: 0
+        component: IrisSettingsOverlay {}
+    }
+
+''', ""),
+    ('''    OnDemandPanelLoader {
+        identifier: "irisSettingsWindow"
+        requireEnabledPanel: false
+        open: GlobalStates.settingsOverlayOpen
+        extraCondition: !root.prismOn && root.settingsWindowed
+        keep: true
+        keepMs: root.settingsKeepMs
+        closeGraceMs: 0
+        component: IrisSettingsWindow {}
+    }
+''', ""),
+])
+patch("prism/PrismRequests.qml", [
+    ("if (group.length > 0) PrismState.pickGroup(wanted, group)",
+     "if (group.length > 0) PrismState.pickGroup(wanted, PrismModel.groupAlias(wanted, group))"),
+], port_import=False)
+patch("prism/model/PrismModel.qml", [
+    ('import qs.services\n', 'import qs.services\nimport "../../../../ryokuPort/PrismOrganization.js" as Organization\n'),
+    ('''    // The sidebar's captions, in order; a page's group comes from its area's cluster in IrisOptions.
+    // The compositor in use has one group under its own name (his 11-10: "todo bajo una sola categoría del compositor
+    // en uso"): screens, layout, windows, glass, movement and input, each a page; nothing of it lives anywhere else.
+    readonly property string compositorGroup: CompositorConfig.compositorName.length > 0 ? CompositorConfig.compositorName : "Compositor"
+    readonly property var groups: ["Shell", "Desktop", root.compositorGroup, "Tools", "System", "iNiR"]
+    readonly property var clusterGroups: ({ "-1": "Shell", "0": "Shell", "1": "Desktop", "2": "Tools", "3": "System", "4": "iNiR", "5": root.compositorGroup })
+''', '''    readonly property var groups: Organization.categories.map(category => category.title)
+    function groupAlias(page: string, group: string): string { return Organization.groupAlias(page, group) }
+'''),
+    ('''            const cluster = Number(dress.cluster ?? base?.cluster ?? 4)
+            out.push({
+                pageId: id,
+                name: String(dress.name ?? base?.title ?? id),
+                group: root.clusterGroups[String(cluster)] ?? "iNiR",
+                glyph: String(dress.glyph ?? base?.icon ?? "circle"),
+                tint: String(dress.tint ?? "grey"),
+                lead: Array.from(dress.lead ?? []),
+                view: dress.view ? Qt.resolvedUrl("../../settings/" + dress.view) : "",
+                subtitle: String(dress.subtitle ?? base?.subtitle ?? ""),
+                order: Number(dress.order ?? 0),
+                cluster: cluster,''', '''            const meta = Organization.pageMeta(id) ?? {}
+            out.push({
+                pageId: id,
+                name: String(meta.name ?? dress.name ?? base?.title ?? id),
+                group: meta.group ?? root.groups[root.groups.length - 1],
+                glyph: String(meta.glyph ?? dress.glyph ?? base?.icon ?? "circle"),
+                tint: String(meta.tint ?? dress.tint ?? "grey"),
+                lead: Array.from(meta.lead ?? dress.lead ?? []),
+                view: dress.view ? Qt.resolvedUrl("../../settings/" + dress.view) : "",
+                subtitle: String(meta.subtitle ?? dress.subtitle ?? base?.subtitle ?? ""),
+                keywords: Array.from(meta.keywords ?? []),
+                order: meta.order ?? Number.MAX_SAFE_INTEGER,'''),
+    ('''        // The compositor's pages stand together after the desktop's, in their own order, wherever their areas sit.
+        const own = out.filter(page => page.cluster === 5).sort((a, b) => a.order - b.order)
+        const rest = out.filter(page => page.cluster !== 5)
+        const at = rest.reduce((last, page, i) => page.cluster <= 1 ? i : last, -1) + 1
+        return rest.slice(0, at).concat(own, rest.slice(at))''',
+     '        return out.sort((a, b) => root.groups.indexOf(a.group) - root.groups.indexOf(b.group) || a.order - b.order)'),
+    ('section: String(spec.group ?? ""),', 'section: Organization.rowGroup(String(spec.section ?? ""), String(spec.group ?? ""), path),'),
+    ('        for (const row of root.rowsOf(id)) {', '        for (const row of root.rowsOf(id)) {\n            if (row.spec?.footerOwned) continue'),
+    ('''        return out
+    }
+    // A page's groups with every row''', '''        for (const group of out) Organization.orderRows(id, group.rows)
+        return out.sort((a, b) => Organization.groupOrder(id, a.title) - Organization.groupOrder(id, b.title))
+    }
+    // A page's groups with every row'''),
+    ('if (row.page !== id || !(row.virtual || IrisOptions.fits(row.spec))) continue',
+     'if (row.page !== id || row.spec?.footerOwned || !(row.virtual || IrisOptions.fits(row.spec))) continue'),
+    ('''        return out
+    }
+    // A long page is read''', '''        return out.sort((a, b) => Organization.groupOrder(id, a.title) - Organization.groupOrder(id, b.title))
+    }
+    // A long page is read'''),
+    ('            pageNames[page.pageId] = both(String(page.name ?? ""))',
+     '            pageNames[page.pageId] = [page.name, ...page.keywords].map(both).join(" ")'),
+    ('title: both(row.section), rows: []', 'title: [row.section, ...Organization.legacyGroups(row.page, row.section)].map(both).join(" "), rows: []'),
+    ('                group: both(String(row.section ?? "")),',
+     '                group: both(row.section) + " " + both(String(row.spec?.group ?? "")),'),
+    ('lead: ["panelFamily", "time.format"]', 'lead: ["panelFamily", "ryoku.general.clock_format_24_h"]'),
+    ('lead: ["light.night.colorTemperature"]', 'lead: ["ryoku.display.night.temperature"]'),
+    ('view: "IrisShortcutsPage.qml", ', ""),
+    ('{ id: "movement", groups: ["Movement"] }', '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] }'),
+    ('groups: ["Mouse", "Trackpad", "Pointer", "Hot corners"]', 'groups: ["Mouse", "Trackpad", "Pointer", "Hot corners", "Touch gestures"]'),
+    ("        for (const section of IrisOptions.sections) {",
+     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage])) {"),
+    ("        let designPlaced = false\n", ""),
+    ('''        for (const spec of IrisOptions.settings) {''', '''        const own = IrisOptions.settings.filter(spec => !root.designRowOf(spec)
+            && !["language.ui", "time.format"].includes(spec.path)
+            && !String(spec.path ?? "").startsWith("light.night.")
+            && !["battery.low", "battery.critical", "battery.chargeLimit.enable", "battery.chargeLimit.threshold"].includes(spec.path)
+            && !String(spec.path ?? "").startsWith("idle.")
+            && !(spec.section === "desktop" && ["Live wallpapers", "Behind windows", "Scaling", "Parallax", "Glyph art"].includes(spec.group))
+            && !(spec.section === "sources" && ["Updates", "New iNiR"].includes(spec.group))
+            && spec.id !== "nightLight"
+            && !(spec.section === "display" && (spec.comp || ["Screen", "Colour", "Workspaces"].includes(spec.group)))
+            && !IrisDesktopSettings.replaces(spec))
+        for (const spec of own.concat(IrisShellSettings.rows, IrisDisplaySettings.rows, IrisDesktopSettings.rows,
+                                      IrisDesktopLists.rows, IrisShortcutSettings.rows, IrisUpdateSettings.rows,
+                                      IrisLockSettings.rows, IrisWallpaperSettings.rows, IrisPowerSettings.rows,
+                                      IrisAnimationSettings.rows, IrisRecordingSettings.rows, IrisNetworkSettings.rows,
+                                      IrisDictationSettings.rows, IrisProfileSettings.rows, IrisFastfetchSettings.rows,
+                                      IrisRashinSettings.rows, IrisImportSettings.rows, IrisStoreSettings.rows)) {'''),
+    ('''            if (root.designRowOf(spec)) {
+                if (!designPlaced) { out.push(root.designRow); designPlaced = true }
+                continue
+            }
+''', ""),
+    ('''        if (id !== "display") return []
+        const _ = CompositorConfig.revision
+        const screen = CompositorConfig.output
+        const size = CompositorConfig.resolutionLabel(screen)
+        if (!screen || size.length === 0) return []
+        const rate = CompositorConfig.rateLabel(screen.current_rate_string)
+        const out = [{ fact: true, say: size, label: [CompositorConfig.screenName(screen), rate].filter(part => part.length > 0).join(" · ") }]
+        // What this very screen can do beyond the plain picture: its rows are on the page only because it can.
+        const can = [screen.hdr_supported === true ? "HDR" : "", screen.vrr_supported === true ? "VRR" : ""].filter(part => part.length > 0)
+        if (can.length > 0) out.push({ fact: true, say: can.join(" · "), label: Translation.tr("This screen can") })
+        return out''', '''        if (id !== "display") return []
+        return IrisDisplaySettings.liveOutputs.filter(screen => !screen.disabled).slice(0, 2)
+            .map(screen => ({ fact: true, say: screen.mode || `${screen.width}×${screen.height}`, label: screen.name }))'''),
+    ('''        if (row.kind === "action") { row.spec.run?.(); return }
+        IrisOptions.commit''', '''        if (row.kind === "action") { row.spec.run?.(); return }
+        if (row.spec.set) { row.spec.set(root.stored(row, value)); return }
+        IrisOptions.commit'''),
+    ("!row.spec.path || row.spec.comp", "!row.spec.path || row.spec.set || row.spec.comp"),
+    ("&& IrisOptions.changed(row.spec)", "&& !row.spec.set && IrisOptions.changed(row.spec)"),
+    ("&& IrisOptions.modified(row.spec)", "&& !row.spec.set && IrisOptions.modified(row.spec)"),
+    ('''    function say(row: var, value: var): string {
+''', '''    function say(row: var, value: var): string {
+        if (row.kind === "info") return String(value ?? "")
+'''),
+    ("row.page === id && !root.virtual(row)", "row.page === id && root.restorable(row)"),
+    ("!row.virtual && IrisOptions.pinValue(row.spec)", "!row.virtual && !row.spec.set && IrisOptions.pinValue(row.spec)"),
+    ('row.virtual ? "" : IrisOptions.pinValue(row.spec)', 'row.virtual || row.spec.set ? "" : IrisOptions.pinValue(row.spec)'),
+    ("            if (!root.shown(hit.row)) continue",
+     "            if (hit.row.spec?.searchable === false || !root.shown(hit.row)) continue"),
+])
+patch("prism/PrismPanel.qml", [
+    ('    Component.onCompleted: PrismModel.watching = root.watching', '''    Component.onCompleted: {
+        PrismModel.watching = root.watching
+        if (PrismState.groupOf[PrismState.page]) groupLater.restart()
+    }'''),
+    ('    readonly property var shownSections: root.parts[root.partIndex] ?? []', '''    readonly property var shownSections: root.parts[root.partIndex] ?? []
+    readonly property string shownGroupKey: root.shownSections.map(section => section.title).join("\\n")
+    onShownGroupKeyChanged: {
+        if (root.heldGroup && root.heldGroup === root.group) groupLater.restart()
+    }'''),
+    ('            groups: root.sections.length > 1 ? root.groups : []\n            currentGroup: root.currentGroup\n', ''),
+    ('            onPickGroup: title => root.showGroup(title)\n', ''),
+    ('({ title: section.title, changed: section.rows.some(row => PrismModel.changed(row)) })',
+     '({ title: section.title })'),
+    ('''        if (centre.contentY >= centre.contentHeight - centre.height - 2)''',
+     '''        if (centre.contentHeight > centre.height && centre.contentY >= centre.contentHeight - centre.height - 2)'''),
+    ('''        root.flashPath = row.path
+        reachLater.restart()''', '''        if (row.spec?.footerOwned) {
+            root.flashPath = ""
+            Qt.callLater(monitorTransaction.focusAction, row.path)
+            return
+        }
+        root.flashPath = row.path
+        reachLater.restart()'''),
+    ('''        Flickable {
+            id: centre''', '''        PageTop {
+            id: pageTop
+            anchors.left: sidebar.right
+            anchors.right: parent.right
+            anchors.leftMargin: PrismTheme.dp(24)
+            anchors.rightMargin: root.railWidth + PrismTheme.dp(24)
+        }
+
+        Flickable {
+            id: centre'''),
+    ('''            anchors.rightMargin: root.railWidth
+            height: parent.height
+            contentHeight: content.implicitHeight''', '''            anchors.rightMargin: root.railWidth
+            anchors.top: pageTop.bottom
+            anchors.bottom: transactions.top
+            contentHeight: content.implicitHeight'''),
+    ('''                PageTop { width: content.width }
+
+                PrismHero {
+                    visible: !PrismState.searching && !root.changesView && root.page.pageId !== "wallpaper"''',
+     '''                Item { width: 1; height: PrismTheme.dp(12) }
+
+                PrismHero {
+                    visible: !PrismState.searching && !root.changesView && (root.page.pageId === "general" || root.page.pageId === "appearance")'''),
+    ('Item { visible: !PrismState.searching && !root.changesView; width: 1; height: PrismTheme.dp(34) }',
+     'Item { visible: !PrismState.searching && !root.changesView; width: 1; height: PrismTheme.dp(10) }'),
+    ('''                        PrismSection {
+                            width: parent.width
+                            // The page's name stands once over the page: every group repeating it was noise (his 11-10).
+                            eyebrow: ""
+                            title: Translation.tr(sectionBox.modelData.title)
+                            rows: sectionBox.modelData.rows
+                            heads: sectionBox.index === 0
+                            firstNumber: 1
+                            flashPath: root.flashPath
+                            note: root.paged ? String(root.sections.findIndex(section => section.title === sectionBox.modelData.title) + 1).padStart(2, "0") + " / " + String(root.sections.length).padStart(2, "0") : ""
+                        }
+                        Item { width: 1; height: PrismTheme.dp(36) }''', '''                        Rectangle {
+                            width: parent.width
+                            implicitHeight: sectionCard.implicitHeight + PrismTheme.dp(28)
+                            radius: PrismTheme.dp(18)
+                            color: PrismTheme.fill
+                            border.width: 1
+                            border.color: PrismTheme.line
+
+                            PrismSection {
+                                id: sectionCard
+                                x: PrismTheme.dp(16)
+                                y: PrismTheme.dp(14)
+                                width: parent.width - PrismTheme.dp(32)
+                                title: Translation.tr(sectionBox.modelData.title)
+                                rows: sectionBox.modelData.rows
+                                heads: false
+                                flashPath: root.flashPath
+                            }
+                        }
+                        Item { width: 1; height: PrismTheme.dp(16) }'''),
+    ('''            height: parent.height
+            PageTop {
+                id: hostedTop
+                x: PrismTheme.dp(32)
+                width: parent.width - PrismTheme.dp(64)
+            }
+            Loader {
+                anchors.top: hostedTop.bottom
+                anchors.bottom: parent.bottom''',
+     '''            anchors.top: pageTop.bottom
+            anchors.bottom: transactions.top
+            Loader {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom'''),
+    ('            reach: PrismTheme.dp(36)', '            reach: PrismTheme.dp(16)'),
+    ('''        Item { width: 1; height: PrismTheme.dp(18) }
+        PrismHeading {''', '''        Item { width: 1; height: PrismTheme.dp(8) }
+        PrismHeading {'''),
+    ('''                : root.changesView ? Translation.tr("Changes") : Translation.tr(root.page.name)
+        }
+        Item { width: 1; height: PrismTheme.dp(18) }''', '''                : root.changesView ? Translation.tr("Changes") : Translation.tr(root.page.name)
+            link: !PrismState.searching && !root.changesView
+                && !["general", "appearance", "wallpaper"].includes(root.page.pageId)
+                && PrismModel.restorableOf(root.page.pageId) > 0 ? Translation.tr("Restore defaults") : ""
+            onLinkClicked: PrismModel.restore(root.page.pageId)
+        }
+        PrismText {
+            width: parent.width
+            visible: !PrismState.searching && !root.changesView && text.length > 0
+            text: Translation.tr(root.page.subtitle)
+            topPadding: PrismTheme.dp(4)
+            wrapMode: Text.Wrap
+            color: PrismTheme.ink2
+            font.pixelSize: PrismTheme.body
+        }
+        Item { width: 1; height: PrismTheme.dp(10) }
+        PrismSubnav {
+            visible: root.groups.length > 1
+            width: parent.width
+            sections: root.groups
+            current: root.currentGroup
+            onPicked: title => root.showGroup(title)
+        }
+        Item { width: 1; height: PrismTheme.dp(8) }
+        Rectangle { width: parent.width; height: 1; color: PrismTheme.line }'''),
+    ('''        IrisSettingsIsland {
+''', '''        Column {
+            id: transactions
+            x: centre.x
+            anchors.bottom: parent.bottom
+            width: centre.width
+            z: 21
+
+            IrisDisplayTransaction {
+                id: monitorTransaction
+                width: parent.width
+                active: root.active
+                displayPage: root.page.pageId === "display"
+            }
+            IrisDesktopTransaction {
+                width: parent.width
+                active: root.active && !root.hosted
+            }
+        }
+
+        IrisSettingsIsland {
+'''),
+    ("y: Math.round(body.height - height - PrismTheme.dp(22))",
+     "y: Math.round(transactions.y - height - PrismTheme.dp(22))"),
+])
+patch("prism/parts/PrismRow.qml", [
+    ('    readonly property bool hovered: hover.hovered',
+     '    readonly property bool viewOnly: !root.showPage && root.spec.viewOnly === true\n    readonly property bool hovered: hover.hovered'),
+    ('height: line.height - PrismTheme.dp(6)', 'height: Math.max(0, line.height - PrismTheme.dp(6))'),
+    ('visible: opacity > 0\n        Behavior on opacity', 'visible: !root.viewOnly && opacity > 0\n        Behavior on opacity'),
+    ('        id: line\n        width: parent.width\n        height: Math.max(',
+     '        id: line\n        visible: !root.viewOnly\n        width: parent.width\n        height: root.viewOnly ? 0 : Math.max('),
+    ('(slot.active ? slot.height + PrismTheme.dp(16) : 0)',
+     '(slot.active ? slot.height + PrismTheme.dp(root.viewOnly ? 12 : 16) : 0)'),
+    ('    readonly property string below: {\n', '    readonly property string below: {\n        if (root.showPage && root.spec.viewOnly === true) return ""\n'),
+    ('            width: PrismTheme.dp(30)\n            anchors.verticalCenter: parent.verticalCenter\n            text: String(root.number)',
+     '            visible: root.showPage\n            width: visible ? PrismTheme.dp(30) : 0\n            anchors.verticalCenter: parent.verticalCenter\n            text: String(root.number)'),
+    ('            tint: PrismModel.page(root.row.page).tint', '''            tint: PrismModel.page(root.row.page).tint
+            size: PrismTheme.dp(root.showPage ? 34 : 28)
+            quiet: !root.showPage'''),
+    ('            width: PrismTheme.dp(56)\n            layoutDirection: Qt.RightToLeft',
+     '            width: implicitWidth\n            layoutDirection: Qt.RightToLeft'),
+    ('root.below === "faces" || root.below === "themes"', 'root.below === "faces" || root.below === "themes" || root.spec.fullWidth === true'),
+    ('        if (root.kind === "list" && root.spec.view) return "view"',
+     '        if (root.spec.view && (root.kind === "list" || root.spec.expanded?.())) return "view"'),
+    ('        if (root.kind === "action") return "action"',
+     '        if (root.kind === "info") return "now"\n        if (root.kind === "action") return "action"'),
+    ('''                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            PrismText {
+                width: parent.width
+                visible: text.length > 0''', '''                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            PrismText {
+                width: parent.width
+                visible: text.length > 0'''),
+    ('''                font.pixelSize: PrismTheme.small
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight''', '''                font.pixelSize: PrismTheme.small
+                wrapMode: Text.Wrap'''),
+    ('''                text: root.note
+                color: PrismTheme.ink3
+                font.pixelSize: PrismTheme.caption
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight''', '''                text: root.spec.plainNote === true ? root.note : Translation.tr(root.note)
+                textFormat: Text.PlainText
+                color: PrismTheme.ink3
+                font.pixelSize: PrismTheme.caption
+                wrapMode: Text.Wrap'''),
+    ('''            wrapMode: Text.WordWrap
+            // No elide: with it the text's own height answers to the line it sizes (a loop), and four lines hold every description.
+            maximumLineCount: 4
+            elide: Text.ElideNone''', '''            wrapMode: Text.Wrap'''),
+    ('root.aboutShown ? about.implicitHeight + PrismTheme.dp(20) : 0)',
+     'root.aboutShown ? about.implicitHeight + PrismTheme.dp(20) : 0, contentHeight + PrismTheme.dp(12))\n        readonly property real contentHeight: ["action", "now", "choice"].includes(root.inline) ? kind.implicitHeight : 0'),
+    ('''            glyph: String(root.spec.buttonGlyph ?? "")
+            text: Translation.tr(String(root.spec.button ?? root.row.label))''', '''            glyph: String(root.spec.buttonGlyph ?? "")
+            maxWidth: root.controlWidth
+            text: root.spec.buttonLabel ? root.spec.buttonLabel() : Translation.tr(String(root.spec.button ?? root.row.label))'''),
+    ('''            text: root.kind === "list" ? String(IrisOptions.say(root.spec, root.value) || "") : PrismModel.say(root.row, root.value)
+            color: PrismTheme.ink2''', '''            width: root.controlWidth
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignRight
+            text: root.kind === "list" ? Translation.tr(String(IrisOptions.say(root.spec, root.value) || "")) : PrismModel.say(root.row, root.value)
+            color: PrismTheme.ink2'''),
+], port_import=False)
+patch("prism/parts/PrismSection.qml", [
+    ('root.width < PrismTheme.dp(980)', '!root.showPage || root.width < PrismTheme.dp(980)'),
+    ('entry.part.length > 0 && (entry.index === 0',
+     'entry.part.length > 0 && Translation.tr(entry.part) !== root.title && (entry.index === 0'),
+], port_import=False)
+patch("prism/parts/PrismThumb.qml", [
+    ('    gradient: Gradient {', '''    property bool quiet: false
+    color: Qt.alpha(PrismTheme.tint(root.tint), PrismTheme.light ? 0.13 : 0.18)
+    gradient: quiet ? null : tintGradient
+    Gradient {
+        id: tintGradient'''),
+    ('        color: PrismTheme.paper', '        color: root.quiet ? PrismTheme.ink : PrismTheme.paper'),
+], port_import=False)
+patch("prism/controls/PrismText.qml", [
+    ('''    elide: Text.ElideRight
+    maximumLineCount: 1''', '''    elide: wrapMode === Text.NoWrap ? Text.ElideRight : Text.ElideNone
+    maximumLineCount: wrapMode === Text.NoWrap ? 1 : 2147483647'''),
+], port_import=False)
+patch("prism/controls/PrismChoice.qml", [
+    ('    implicitHeight: PrismTheme.dp(32)', '    implicitHeight: root.folded ? Math.max(PrismTheme.dp(32), foldText.implicitHeight + PrismTheme.dp(10)) : PrismTheme.dp(32)'),
+    ("root.folded ? foldRow.implicitWidth + PrismTheme.dp(26) : root.wanted",
+     "root.folded ? Math.min(root.room, metrics.advanceWidth(foldText.text) + foldChevron.implicitWidth + foldRow.spacing + PrismTheme.dp(26)) : root.wanted"),
+    ('''            text: root.chosen >= 0 ? root.names[root.chosen] : String(root.current ?? "")''', '''            id: foldText
+            width: Math.max(0, root.width - foldChevron.width - foldRow.spacing - PrismTheme.dp(26))
+            wrapMode: Text.Wrap
+            text: root.names[root.chosen] ?? String(root.current ?? "")'''),
+    ('            text: "expand_more"', '            id: foldChevron\n            text: "expand_more"'),
+], port_import=False)
+patch("prism/controls/PrismChips.qml", [
+    ('''            implicitWidth: label.implicitWidth + PrismTheme.dp(28)
+            implicitHeight: PrismTheme.dp(30)''', '''            implicitWidth: Math.min(root.width, labelSize.advanceWidth + PrismTheme.dp(28))
+            implicitHeight: Math.max(PrismTheme.dp(30), label.implicitHeight + PrismTheme.dp(8))
+            TextMetrics { id: labelSize; text: label.text; font: label.font }'''),
+    ('                text: Translation.tr(chip.modelData.label)', '''                width: Math.max(0, parent.width - PrismTheme.dp(28))
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                text: Translation.tr(chip.modelData.label)'''),
+], port_import=False)
+patch("prism/controls/PrismPill.qml", [
+    ('    property bool enabled_: true', '    property bool enabled_: true\n    property real maxWidth: Infinity'),
+    ('    signal clicked()', '''    signal clicked()
+    activeFocusOnTab: enabled && enabled_
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: if (root.enabled_) root.clicked()
+    Keys.onReturnPressed: if (root.enabled_) root.clicked()
+    Keys.onSpacePressed: if (root.enabled_) root.clicked()'''),
+    ('        color: root.background', '''        color: root.background
+        border.width: root.activeFocus ? 1 : 0
+        border.color: root.tone === "solid" || root.tone === "art" ? root.ink : PrismTheme.accent'''),
+    ('''    implicitHeight: PrismTheme.dp(34)
+    implicitWidth: row.implicitWidth + PrismTheme.dp(root.glyph.length > 0 ? 30 : 36)''', '''    readonly property real horizontalPadding: PrismTheme.dp(root.glyph.length > 0 ? 30 : 36)
+    readonly property real iconWidth: root.glyph.length > 0 ? icon.implicitWidth + row.spacing : 0
+    implicitHeight: Math.max(PrismTheme.dp(34), row.implicitHeight + PrismTheme.dp(10))
+    implicitWidth: Math.min(root.maxWidth, labelSize.advanceWidth + root.iconWidth + root.horizontalPadding)
+    TextMetrics { id: labelSize; text: label.text; font: label.font }'''),
+    ('            text: root.glyph', '            id: icon\n            text: root.glyph'),
+    ('            text: root.text', '''            id: label
+            width: Math.max(0, root.width - root.horizontalPadding - root.iconWidth)
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: root.text'''),
+], port_import=False)
+patch("prism/parts/PrismNavItem.qml", [
+    ('    signal trailingClicked()', '''    signal trailingClicked()
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.onPressAction: root.clicked()
+    Keys.onReturnPressed: root.clicked()
+    Keys.onSpacePressed: root.clicked()'''),
+    ('area.containsMouse || tailArea.containsMouse ? PrismTheme.fill : "transparent"',
+     'root.activeFocus || area.containsMouse || tailArea.containsMouse ? PrismTheme.fillHover : "transparent"'),
+    ('        Behavior on color', '        border.width: root.activeFocus ? 1 : 0\n        border.color: PrismTheme.accent\n        Behavior on color'),
+    ('    implicitHeight: PrismTheme.dp(30)', '    implicitHeight: Math.max(PrismTheme.dp(30), label.implicitHeight + PrismTheme.dp(8))'),
+    ('        text: root.text', '        id: label\n        wrapMode: Text.Wrap\n        text: root.text'),
+], port_import=False)
+patch("prism/parts/PrismHeading.qml", [
+    ('            text: root.eyebrow', '            wrapMode: Text.Wrap\n            text: root.eyebrow'),
+    ('            text: root.title', '            wrapMode: Text.Wrap\n            text: root.title'),
+], port_import=False)
+patch("prism/parts/PrismPlaces.qml", [
+    ('Math.max(2, Math.floor((width + spacing)', 'Math.max(1, Math.floor((width + spacing)'),
+    ('                height: PrismTheme.dp(56)', '                height: Math.max(PrismTheme.dp(56), caption.implicitHeight + PrismTheme.dp(18))'),
+    ('''                Column {
+                    anchors.left: thumb.right''', '''                Column {
+                    id: caption
+                    anchors.left: thumb.right'''),
+    ('''                        text: Translation.tr(tile.modelData.name)
+                        elide: Text.ElideRight''', '''                        text: Translation.tr(tile.modelData.name)
+                        wrapMode: Text.Wrap'''),
+    ('''                        text: tile.isPage ? Translation.tr("Page") : Translation.tr(PrismModel.page(tile.modelData.page).name)
+                        elide: Text.ElideRight''', '''                        text: tile.isPage ? Translation.tr("Page") : Translation.tr(PrismModel.page(tile.modelData.page).name)
+                        wrapMode: Text.Wrap'''),
+], port_import=False)
+patch("prism/parts/PrismNextGroup.qml", [
+    ('    implicitHeight: PrismTheme.dp(104)', '''    implicitHeight: Math.max(PrismTheme.dp(104), (back.visible ? backCaption.implicitHeight : 0) + PrismTheme.dp(24),
+        aheadCaption.implicitHeight + PrismTheme.dp(24))'''),
+    ('''        Column {
+            anchors.left: backGlyph.right''', '''        Column {
+            id: backCaption
+            anchors.left: backGlyph.right'''),
+    ('''        Column {
+            anchors.left: parent.left''', '''        Column {
+            id: aheadCaption
+            anchors.left: parent.left'''),
+    ('''                text: Translation.tr(root.previous)
+                elide: Text.ElideRight''', '''                text: Translation.tr(root.previous)
+                wrapMode: Text.Wrap'''),
+    ('''                text: Translation.tr(root.ahead)
+                elide: Text.ElideRight''', '''                text: Translation.tr(root.ahead)
+                wrapMode: Text.Wrap'''),
+    ('''                text: root.then.join("  ·  ")
+                elide: Text.ElideRight''', '''                text: root.then.join("  ·  ")
+                wrapMode: Text.Wrap'''),
+], port_import=False)
+patch("prism/parts/PrismRail.qml", [
+    ('Qt.locale().toString(DateTime.clock.date, "ddd d MMM")', 'Translation.locale.toString(DateTime.clock.date, Translation.tr("ddd d MMM"))'),
+    ('readonly property real rowHeight: PrismTheme.dp(54)', 'readonly property real rowHeight: PrismTheme.dp(64)'),
+    ('                            text: Translation.tr(change.modelData.label)', '''                            text: Translation.tr(change.modelData.label)
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3'''),
+], port_import=False)
+patch("prism/model/PrismModel.qml", [
+    ('        const catalogue = Translation.translations', '        const catalogue = Translation.activeTranslations'),
+    ('        const both = text => (Translation.tr(text) + " " + text).toLowerCase()', '        const both = text => root.searchText(Translation.tr(text) + " " + text)'),
+    ('known: Array.from(row.keywords ?? []).join(" ").toLowerCase()', 'known: root.searchText(Array.from(row.keywords ?? []).join(" "))'),
+    ('''    function wordsOf(query: string): var { return String(query ?? "").toLowerCase().trim().split(/\\s+/).filter(word => word.length > 0) }''',
+     '''    function searchText(text: string): string { return text.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase() }
+    function wordsOf(query: string): var { return root.searchText(query).trim().split(/\\s+/).filter(word => word.length > 0) }'''),
+], port_import=False)
+patch("prism/parts/PrismSidebar.qml", [
+    ('''// The open page unfolds its groups under it, the sidebar's own table of contents: a long page is read a group at a
+// time and a short one scrolls to the group, so nothing is ever looked for sideways (his 11-07).
+''', ''),
+    ('''    // The open page's groups ({ title, changed }) and the one on screen; a press asks the page for one.
+    property var groups: []
+    property string currentGroup: ""
+    signal pickGroup(string title)
+''', ''),
+    ('    property Item pending: null\n', ''),
+    ('''        const top = item.mapToItem(column, 0, 0).y''',
+     '''        if (!item || !item.visible) return
+        const top = item.mapToItem(column, 0, 0).y'''),
+    ('Math.min(flick.contentHeight - flick.height, bottom + margin - flick.height)',
+     'Math.max(0, Math.min(flick.contentHeight - flick.height, bottom + margin - flick.height))'),
+    ("            onCommitted: text => PrismState.query = text\n", ""),
+    ('''            onEdited: text => PrismState.query = text
+''', '''            onEdited: text => PrismState.query = text
+            Connections {
+                target: PrismState
+                function onQueryChanged() {
+                    if (searchField.input.text !== PrismState.query) searchField.input.text = PrismState.query
+                }
+            }
+'''),
+    ('        reach: PrismTheme.dp(28)', '        reach: PrismTheme.dp(12)'),
+], port_import=False)
+sidebar = family / "prism/parts/PrismSidebar.qml"
+sidebar_text = sidebar.read_text()
+start = sidebar_text.index("    Timer {\n        id: revealLater")
+end = sidebar_text.index("    // The lights, the name and the search", start)
+sidebar_text = sidebar_text[:start] + sidebar_text[end:]
+start = sidebar_text.index("            Repeater {\n                model: PrismModel.groups")
+end = sidebar_text.index("            // Pinned rows:", start)
+sidebar.write_text(sidebar_text[:start] + '''            Repeater {
+                model: PrismModel.groups
+                delegate: PrismCategory {
+                    required property string modelData
+                    category: modelData
+                    width: column.width
+                    onReveal: item => root.keepInSight(item)
+                }
+            }
+
+''' + sidebar_text[end:])
+patch("settings/IrisOptions.qml", [
+    (', visibleWhen: "iris.appearance.settingsPanel=prism"', ''),
+    ('return String(spec.zeroLabel)', 'return Translation.tr(String(spec.zeroLabel))'),
+    ('group: "Orbit", label: "Light"', 'group: "Orbit", label: "Window switcher lighting"'),
+    ('        // Percent sits on the figure', '''        if (spec.unit === " days") return Translation.tr(Number(value) === 1 ? "%1 day" : "%1 days").arg(value)
+        // Percent sits on the figure'''),
+], port_import=False)
+patch("services/Translation.qml", [
+    ("import qs.modules.common\n", "import qs.modules.common\nimport qs.ryokuPort\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ('''        var configLang = Config.options?.language?.ui ?? "auto";
+
+        if (configLang !== "auto")
+            return configLang;
+
+        return Qt.locale().name;''', '''        const configLang = RyokuUi.I18n.configLang.toLowerCase();
+        return configLang === "auto" ? Qt.locale().name : RyokuUi.I18n.lang;'''),
+    ("Qt.locale(root.languageCode)", "Qt.locale(IrisShellSettings.formatLocale || root.languageCode)"),
+    ("            return key;\n        \n        // Normal cases", "            return RyokuUi.I18n.tr(key);\n        \n        // Normal cases"),
+    ('''        if (!key || root?.activeTranslations?.hasOwnProperty(key)) return root.tr(key)
+        const numbered = key.match(/^(.+ )(\\d+(?:%| px)?)$/)
+        return numbered ? root.tr(numbered[1] + "%1").arg(numbered[2]) : key''', '''        const translated = root.tr(key)
+        if (!key || translated !== key) return translated
+        const numbered = key.match(/^(.+ )(\\d+(?:%| px)?)$/)
+        return numbered ? root.tr(numbered[1] + "%1").arg(numbered[2]) : key'''),
+], root=payload, port_import=False)
+patch("services/DateTime.qml", [
+    ("import qs.modules.common\n", "import qs.modules.common\nimport qs.ryokuPort\n"),
+    ("    property var clock: SystemClock", "    readonly property string timeFormat: IrisShellSettings.clockFormat\n    property var clock: SystemClock"),
+    ('Qt.locale().toString(clock.date, Config.options?.time.format ?? "hh:mm")', 'Translation.locale.toString(clock.date, root.timeFormat)'),
+    ('const fmt = Config.options?.time?.format ?? "hh:mm";', 'const fmt = root.timeFormat;'),
+    ('return Qt.locale().toString(clock.date, fmt);', 'return Translation.locale.toString(clock.date, fmt);'),
+    ('return Qt.locale().toString(clock.date, ap >= 0', 'return Translation.locale.toString(clock.date, ap >= 0'),
+], root=payload, port_import=False)
+patch("services/WorldClock.qml", [
+    ('Config.options?.time?.format ?? "HH:mm"', "DateTime.timeFormat"),
+], root=payload, port_import=False)
+for clock_view in (
+    "bar/island/designs/forecast/Face.qml", "bar/island/designs/ledger/Desktop.qml",
+    "bar/island/designs/tiles/Desktop.qml", "preview/scenes/LockScene.qml",
+    "widgets/IrisClockFace.qml", "widgets/IrisFaceData.qml", "widgets/prism/PrismClock.qml",
+):
+    patch(clock_view, [('Config.options?.time?.format ?? "hh:mm"', "DateTime.timeFormat")], port_import=False)
+patch("shell.qml", [
+    ("ShellRoot {\n    id: root\n", "ShellRoot {\n    id: root\n\n    IrisShellIpc {}\n"),
+], root=payload)
+patch("plugin.json", [
+    ('"name": "iRiS"', '"name": "Style-X"'),
+    ('"faceLabel": "iRiS"', '"faceLabel": "Style-X"'),
+    ('Switch to iRiS Panel Family', 'Switch to Style-X'),
+    ('Use the minimal iRiS shell layout', 'Use the Style-X shell layout'),
+], port_import=False)
+for settings_window in ("settings/IrisSettingsWindow.qml", "prism/PrismFloating.qml"):
+    patch(settings_window, [('title: \"iNiR Settings\"', 'title: Translation.tr("Style-X Settings")')], port_import=False)
+
+patch("prism/parts/PrismHero.qml", [
+    ('text: "IRIS.SETTINGS"', 'text: "Style-X"'),
+    ('String(root.page?.pageId ?? "").toUpperCase(), "NO." + root.number', 'Translation.tr(root.page?.name ?? "").toUpperCase(), Translation.tr("No. %1").arg(root.number)'),
+    ('''        Column {
+            x: PrismTheme.dp(12)
+            anchors.bottom: parent.bottom''', '''        Column {
+            x: PrismTheme.dp(12)
+            width: Math.max(0, serial.x - x - PrismTheme.dp(6))
+            anchors.bottom: parent.bottom'''),
+    ('''                    text: modelData
+                    color: Qt.rgba''', '''                    text: modelData
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: Qt.rgba'''),
+    ('''        PrismText {
+            anchors.right: parent.right
+            anchors.rightMargin: PrismTheme.dp(10)
+            anchors.bottom: parent.bottom''', '''        PrismText {
+            id: serial
+            anchors.right: parent.right
+            anchors.rightMargin: PrismTheme.dp(10)
+            anchors.bottom: parent.bottom'''),
+    ('font.pixelSize: root.cardSide * 0.34', 'font.pixelSize: root.cardSide * 0.29'),
+], port_import=False)
+model = family / "prism/model/PrismModel.qml"
+model.write_text(model.read_text().replace('"iNiR"', '"Code-Zero"'))
+patch("settings/IrisAboutPage.qml", [
+    ('readonly property string irisVersion: irisVersionFile.text().trim()',
+     'readonly property string irisVersion: ' + json.dumps(json.loads((family / "plugin.json").read_text())["version"])),
+    ('''    FileView {
+        id: irisVersionFile
+        path: Quickshell.shellPath("modules/iris/VERSION")
+    }
+''', ''),
+    ('text: "iNiR"', 'text: "Code-Zero"'),
+    ('root.version.length > 0 ? Translation.tr("Version %1").arg(root.version) : Translation.tr("A shell for Niri")',
+     'Translation.tr("Powered by Style-X")'),
+    ('{ label: "iRiS", value: root.irisVersion },', ''),
+    ('''                { label: Translation.tr("Branch"), value: ShellUpdates.localCommit.length > 0 ? ShellUpdates.currentBranch : "", highlight: ShellUpdates.isNonMainBranch },
+                { label: Translation.tr("Commit"), value: ShellUpdates.localCommit },
+''', ""),
+    ('Heading { text: Translation.tr("iNiR") }', 'Heading { text: Translation.tr("Code-Zero") }'),
+    ('https://inir.space/docs/', 'https://github.com/raellv7a-pixel/Code-Zero/tree/code-zero/shell/docs'),
+    ('https://github.com/snowarch/inir/issues', 'https://github.com/raellv7a-pixel/Code-Zero/issues'),
+    ('value: "github.com/snowarch/inir"', 'value: "github.com/raellv7a-pixel/Code-Zero"'),
+    ('Qt.openUrlExternally("https://github.com/snowarch/inir")', 'Qt.openUrlExternally("https://github.com/raellv7a-pixel/Code-Zero")'),
+    ('        Heading {\n            visible: distroLinks.links.length > 0',
+     '''        Heading { text: Translation.tr("Upstream credits") }
+        IrisLinkCard {
+            links: [
+                { label: "Ryoku", icon: "code", action: () => Qt.openUrlExternally("https://github.com/Ryoku-dev/ryoku") },
+                { label: "iNiR", icon: "code", action: () => Qt.openUrlExternally("https://github.com/snowarch/inir") },
+                { label: "iRiS", icon: "code", action: () => Qt.openUrlExternally("https://github.com/snowarch/inir-hub") }
+            ]
+        }
+        InfoCard {
+            rows: [
+                { label: Translation.tr("iNiR base"), value: root.version },
+                { label: Translation.tr("iRiS base"), value: root.irisVersion }
+            ]
+        }
+
+        Heading {
+            visible: distroLinks.links.length > 0'''),
+], port_import=False)
+
+# Display strings in the staged family only. Keep lowercase IDs, import paths,
+# service names, URLs and upstream update/community provenance intact.
+qml_token = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
+old_style = re.compile(r"\biRiS\b")
+def style_label(token):
+    raw = token.group()
+    return old_style.sub("Style-X", raw) if raw.startswith(("'", '"')) else raw
+
+for view in sorted(family.rglob("*.qml")):
+    if view.name == "IrisGate.qml":
+        continue
+    original = view.read_text()
+    if view.name == "IrisAboutPage.qml":
+        main, credits, upstream = original.partition('        Heading { text: Translation.tr("Upstream credits") }')
+        renamed = qml_token.sub(style_label, main) + credits + upstream
+    else:
+        renamed = qml_token.sub(style_label, original)
+    if renamed != original:
+        view.write_text(renamed)
+
+patch("lock/IrisLockStage.qml", [
+    ('label: IrisLockOptions.labelOf(body.blockId)', 'label: Translation.tr(IrisLockOptions.labelOf(body.blockId))'),
+    ('text: IrisLockOptions.labelOf(body.blockId)', 'text: Translation.tr(IrisLockOptions.labelOf(body.blockId))'),
+], port_import=False)
+patch("session/IrisSessionScreen.qml", [
+    ('label: Translation.tr("Lock")', 'label: Translation.tr("Lock the session")'),
+], port_import=False)
+for date_view, date_formats in {
+    "bar/island/designs/tiles/Desktop.qml": ("dddd, d MMMM",),
+    "lock/IrisLockStage.qml": ("dddd, d MMMM",),
+    "session/IrisSessionScreen.qml": ("dddd, d MMMM",),
+    "sidebar/IrisSidebarSection.qml": ("dddd, d MMMM yyyy",),
+}.items():
+    patch(date_view, [
+        (json.dumps(fmt), f"Translation.tr({json.dumps(fmt)})") for fmt in date_formats
+    ], port_import=False)
+patch("widgets/ClockGreeting.qml", [
+    ('view.face.small ? "ddd d MMM" : "dddd d MMMM yyyy"',
+     'Translation.tr(view.face.small ? "ddd d MMM" : "dddd d MMMM yyyy")'),
+    ('view.face.small ? "ddd d MMM" : "dddd, d MMMM"',
+     'Translation.tr(view.face.small ? "ddd d MMM" : "dddd, d MMMM")'),
+], port_import=False)
+patch("preview/scenes/LoginScene.qml", [
+    ('Qt.locale().toString(login.now, "dddd, d MMMM")',
+     'Translation.locale.toString(login.now, Translation.tr("dddd, d MMMM"))'),
+    ('text: Translation.locale.toString(login.now, "dddd, d MMMM")',
+     'text: Translation.locale.toString(login.now, Translation.tr("dddd, d MMMM"))'),
+], port_import=False)
+patch("edit/IrisPieceLibrary.qml", [
+    ('Accessible.name: tile.modelData.label', 'Accessible.name: Translation.tr(tile.modelData.label)'),
+], port_import=False)
+patch("stage/IrisStage.qml", [
+    ('return IrisPieces.labelOf(root.isExtra(slot) ? slot.slice(6) : slot)',
+     'return Translation.tr(IrisPieces.labelOf(root.isExtra(slot) ? slot.slice(6) : slot))'),
+], port_import=False)
+patch("bar/island/designs/ledger/Desktop.qml", [
+    ('label: "Up"', 'label: "Uptime"'),
+], port_import=False)
+patch("pieces/IrisPieces.qml", [
+    ('        if (id === "updates") return Updates.available', '        if (id === "updates") return IrisCodeZeroUpdates.supported'),
+    ('        if (id === "shellUpdate") return ShellUpdates.showUpdate || ShellUpdates.isUpdating',
+     '        if (id === "shellUpdate") return false'),
+])
+patch("stage/IrisCardContent.qml", [
+    ('label: Translation.tr("Swap")', 'label: Translation.tr("Swap memory")'),
+    ('glyph: Updates.count > 0', 'glyph: IrisCodeZeroUpdates.available'),
+    ('tint: Updates.count > 0', 'tint: IrisCodeZeroUpdates.available'),
+    ('''detail: Updates.count > 0
+                    ? Translation.tr("%1 packages waiting").arg(Updates.count)
+                    : Translation.tr("Everything is up to date")''', 'detail: IrisCodeZeroUpdates.statusText'),
+    ('onClicked: Updates.refresh()', 'onClicked: IrisCodeZeroUpdates.check()'),
+    ('text: Updates.count', 'text: IrisCodeZeroUpdates.available ? "1" : "0"'),
+    ('color: Updates.count > 0', 'color: IrisCodeZeroUpdates.available'),
+    ('visible: Updates.count > 0', 'visible: IrisCodeZeroUpdates.available'),
+    ('''text: Translation.tr("Update now")
+                buttonRadius: root.plateRadius''', '''text: Translation.tr("View update")
+                buttonRadius: root.plateRadius'''),
+    ('PackageSearch.runConfiguredUpdate()', 'IrisCodeZeroUpdates.openSettings()'),
+    ('            case "shellUpdate": return shellUpdateCard\n', ""),
+])
+card = family / "stage/IrisCardContent.qml"
+card_text = card.read_text()
+first = card_text.index("    Component {\n        id: shellUpdateCard\n")
+last = card_text.index("    Component {\n        id: animeCard\n", first)
+card.write_text(card_text[:first] + card_text[last:])
+patch("services/Notepad.qml", [
+    ('property var tabs: [{ title: "Note 1", text: "" }]', 'property var tabs: [{ title: Translation.tr("Note %1").arg(1), text: "" }]'),
+    ('const name = title || `Note ${t.length + 1}`', 'const name = title || Translation.tr("Note %1").arg(t.length + 1)'),
+    ('root.tabs = [{ title: "Note 1", text: content || "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: content || "" }]'),
+    ('root.tabs = [{ title: "Note 1", text: "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: "" }]'),
+], root=payload, port_import=False)
+
+# One lookup for both original and ported Style-X labels; the shared Ryoku
+# catalog remains the fallback for strings common to other surfaces.
+port_lookup = re.compile(r"\b(?:qsTr|(?:Ui|RyokuUi)\.I18n\.tr)\(")
+for view in (payload / "ryokuPort").glob("Iris*.qml"):
+    original = view.read_text()
+    localized = port_lookup.sub("Translation.tr(", original)
+    if original == localized:
+        continue
+    if "import qs.services\n" not in localized:
+        localized = re.sub(r"(?m)^(import QtQuick[^\n]*\n)", r"\1import qs.services\n", localized, count=1)
+    view.write_text(localized)
+
+# Keep upstream translations untouched in the checkouts. The staged primary
+# catalog takes precedence over both the upstream plugin and shared catalogs.
+locale_dir = Path(sys.argv[2])
+catalog = payload / "translations/pt_BR.json"
+localized = json.loads(catalog.read_text())
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization"):
+    localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
+catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+PY
+
+# Normalize generated and source mtimes so identical checkouts give the same payload.
+epoch=$(stat -c %Y -- "$base/VERSION")
+find "$payload" -exec touch -h -d "@$epoch" -- {} +
+
+# Stage beside the destination for a same-filesystem rename. A racing caller must not be overwritten.
+mv -nT -- "$payload" "$target"
+[[ ! -e "$payload" ]] || fail "destination already exists: $target"
+printf '%s\n' "$target"

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	wm "ryoku-wm"
 )
 
 func shimaStateHome() string {
@@ -23,20 +26,76 @@ func shimaStateHome() string {
 
 var activeShimaRoot atomic.Value
 
+const styleXDevSelectionPrefix = "style-x-dev:"
+const styleXPilotRoot = "/opt/ryoku/style-x"
+const styleXPilotKey = "style-x-pilot"
+
+func isStyleXRun(key string) bool {
+	return key == styleXPilotKey || strings.HasPrefix(key, styleXDevSelectionPrefix)
+}
+
+func (d *daemon) styleXSession() bool {
+	// The pilot ships a launcher bound to this provider's layer protocol.
+	return d.wmc != nil && d.wmc.Detection().Name == wm.ProviderHyprland
+}
+
+func activeStyleXRuntime() string {
+	root, _ := activeShimaRoot.Load().(string)
+	if root == styleXPilotRoot {
+		return "pilot"
+	}
+	if root != "" && os.Getenv("XDG_RUNTIME_DIR") == "/run/p" &&
+		root == os.Getenv("RYOKU_IRIS_DEV_ROOT") {
+		return "preview"
+	}
+	return "embedded"
+}
+
+func (d *daemon) styleXRuntime(args []string) string {
+	if len(args) == 0 {
+		return activeStyleXRuntime()
+	}
+	if len(args) != 1 || (args[0] != "pilot" && args[0] != "embedded") {
+		return "err bar runtime: expected pilot or embedded"
+	}
+	if args[0] == "pilot" {
+		if !d.styleXSession() {
+			return "err bar runtime: the Style-X pilot requires Hyprland"
+		}
+		if _, err := os.Stat(filepath.Join(styleXPilotRoot, "launch")); err != nil {
+			return "err bar runtime: install the ryoku-style-x-pilot package first"
+		}
+	}
+	if d.settings == nil {
+		return "err bar runtime: shell settings are unavailable"
+	}
+	value, _ := json.Marshal(args[0])
+	if err := d.settings.patch("styleXRuntime", value); err != nil {
+		return "err bar runtime: " + err.Error()
+	}
+	d.mu.Lock()
+	d.shimaBlocked = false
+	d.mu.Unlock()
+	return "ok"
+}
+
 type desktopRun struct {
 	root        string
 	shima       bool
 	key         string
 	ready       string
+	coverToken  string
 	intentional atomic.Bool
 	failed      atomic.Bool
 }
 
 func (d *daemon) desktopSelection() (string, string) {
 	style := ""
+	var runtime string
 	if d.settings != nil {
 		d.settings.mu.Lock()
 		style, _ = d.settings.raw["barStyle"].(string)
+		runtime, _ = d.settings.raw["styleXRuntime"].(string)
 		d.settings.mu.Unlock()
 	}
 	if style != "iris" {
@@ -54,6 +113,23 @@ func (d *daemon) desktopSelection() (string, string) {
 	blocked := d.shimaBlocked
 	d.mu.Unlock()
 	if blocked {
+		return "native", ""
+	}
+	// This checkout-only path belongs to the nested preview, not a login
+	// session. Keep legacy Shima selection and the installed default intact.
+	if os.Getenv("XDG_RUNTIME_DIR") == "/run/p" && d.styleXSession() &&
+		filepath.IsAbs(os.Getenv("RYOKU_IRIS_DEV_ROOT")) {
+		if path := os.Getenv("RYOKU_IRIS_DEV_LAUNCHER"); filepath.IsAbs(path) {
+			if launcher, err := filepath.EvalSymlinks(path); err == nil {
+				return styleXDevSelectionPrefix + launcher, launcher
+			}
+		}
+	}
+	if runtime == "pilot" && d.styleXSession() {
+		launcher := filepath.Join(styleXPilotRoot, "launch")
+		if _, err := os.Stat(launcher); err == nil {
+			return styleXPilotKey, launcher
+		}
 		return "native", ""
 	}
 	// Keep the vendored iRiS scene as the default until native Arch sessions
@@ -109,6 +185,16 @@ func (d *daemon) desktopCommand() (*exec.Cmd, *desktopRun, error) {
 	cmd.Env = append(qsEnv(), "RYOKU_SHIMA_MANAGED=1", "RYOKU_SHIMA_READY_FILE="+run.ready)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	run.root = root
+	if isStyleXRun(key) {
+		// Only the replacement started under this cover may release it.
+		// The embedded shell snapshots the same token in QML at load.
+		var cover struct{ Token string }
+		if b, err := os.ReadFile(filepath.Join(dir, "ryoku-reload-cover.json")); err == nil {
+			if json.Unmarshal(b, &cover) == nil {
+				run.coverToken = cover.Token
+			}
+		}
+	}
 	activeShimaRoot.Store(root)
 	return cmd, run, nil
 }
@@ -160,6 +246,9 @@ func (d *daemon) watchDesktop(cmd *exec.Cmd, run *desktopRun, exited <-chan stru
 				ready = shimaReady(run.ready, cmd.Process.Pid)
 				if ready {
 					go recordBootOK(exited)
+					if run.coverToken != "" {
+						go finishManagedReloadCover(run.coverToken, exited)
+					}
 				}
 				if !ready && time.Now().After(deadline) {
 					run.failed.Store(true)
@@ -168,6 +257,22 @@ func (d *daemon) watchDesktop(cmd *exec.Cmd, run *desktopRun, exited <-chan stru
 				}
 			}
 		}
+	}
+}
+
+func finishManagedReloadCover(token string, exited <-chan struct{}) {
+	// Give the first frame time to settle, as the embedded shell does.
+	hold := time.NewTimer(1500 * time.Millisecond)
+	defer hold.Stop()
+	select {
+	case <-exited:
+		return
+	case <-hold.C:
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, reloadCoverPath(), "finish", token).Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Style-X reload cover: %v\n", err)
 	}
 }
 
@@ -191,7 +296,19 @@ func (d *daemon) restoreAfterShima(run *desktopRun, cmd *exec.Cmd) {
 		status.Signaled() && status.Signal() == syscall.SIGTERM && !run.failed.Load() {
 		return
 	}
-	d.fallbackShima("Shima exited or failed readiness")
+	d.fallbackDesktop(run, "Managed desktop exited or failed readiness")
+}
+
+func (d *daemon) fallbackDesktop(run *desktopRun, reason string) {
+	if !isStyleXRun(run.key) {
+		d.fallbackShima(reason)
+		return
+	}
+	activeShimaRoot.Store("")
+	d.mu.Lock()
+	d.shimaBlocked = true
+	d.mu.Unlock()
+	fmt.Fprintf(os.Stderr, "%s; restoring embedded Style-X without changing settings\n", reason)
 }
 
 func (d *daemon) fallbackShima(reason string) {
@@ -284,7 +401,7 @@ func writeShimaFamily(path, family string, panels []string) error {
 func (d *daemon) changeShimaFamily(family string, panels []string) error {
 	d.desktopChangeMu.Lock()
 	defer d.desktopChangeMu.Unlock()
-	if _, launcher := d.desktopSelection(); launcher == "" {
+	if key, launcher := d.desktopSelection(); launcher == "" || isStyleXRun(key) {
 		return fmt.Errorf("managed Shima is not selected")
 	}
 	if family != "iris" && family != "ii" && family != "waffle" {
