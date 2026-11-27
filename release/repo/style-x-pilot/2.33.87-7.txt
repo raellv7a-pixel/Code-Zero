@@ -1,0 +1,8 @@
+Sinais vitais agora é um monitor de sistema completo na ilha do Style-X. A Visão geral reúne CPU, GPU, RAM, armazenamento e rede; os cartões abrem as páginas de detalhes sem sair da ilha.
+
+• CPU, GPU, Memória, Disco e Rede têm gráficos interativos. Passe o cursor para ver o valor e o horário de cada amostra ou pause o gráfico sem interromper a coleta.
+• Veja a carga por processador lógico, a VRAM, o cache recuperável, a swap e o zram. Alterne entre placas de vídeo, unidades e interfaces quando houver mais de uma.
+• Disco separa a atividade da unidade física da capacidade dos volumes montados. Rede mostra tráfego e dados locais do link, sem sondas externas.
+• As leituras dependem do que o hardware e o sistema disponibilizam. Um traço indica que a métrica não está disponível. O monitor reduz a coleta ao sair da página.
+
+Para abrir, selecione o ícone Sinais vitais na navegação da ilha. A atualização mantém os temas, o layout e as preferências existentes.

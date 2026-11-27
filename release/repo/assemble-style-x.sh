@@ -122,6 +122,9 @@ install -m 644 -- "$inputs/"{Gabarito,Oxanium}.ttf "$payload/ryokuPort/fonts/"
 install -m 644 -- "$inputs/"{RobotoFlex,Gabarito,Oxanium}.OFL.txt "$payload/ryokuPort/licenses/"
 install -m 644 -- "$root/NOTICE" "$payload/NOTICE.Code-Zero"
 install -m 644 -- "$port/Shelf.qml" "$payload/services/deferred/Shelf.qml"
+install -d -- "$payload/ryokuPort/vitals" "$payload/scripts/style-x-vitals"
+install -m 644 -- "$port/vitals/"{*.qml,qmldir,Format.js} "$payload/ryokuPort/vitals/"
+install -m 644 -- "$port/vitals/"{sample,hardware_metrics,io_metrics}.py "$payload/scripts/style-x-vitals/"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Clipboard.qml" "$payload/ryokuPort/RyokuClipboard.qml"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
@@ -218,6 +221,44 @@ def patch(relative, changes, *, replace_service=False, port_import=True, root=fa
         text = text.replace(old, new, 1)
     path.write_text(text)
 
+patch("services/ResourceUsage.qml", [
+    ("    property real cpuUsage: 0\n", '''    property real cpuUsage: 0
+    property bool vitalsWatching: false
+    property var vitalsCpu: null
+    property var vitalsMemory: null
+'''),
+    ("        swapFree = Number(textMeminfo.match(/SwapFree: *(\\d+)/)?.[1] ?? 0);\n", '''        swapFree = Number(textMeminfo.match(/SwapFree: *(\\d+)/)?.[1] ?? 0);
+        if (root.vitalsWatching) {
+            const field = key => {
+                const match = textMeminfo.match(new RegExp("^" + key + ":\\\\s+(\\\\d+)", "m"));
+                return match ? Number(match[1]) * 1024 : null;
+            };
+            const free = field("MemFree"), available = field("MemAvailable");
+            const cached = field("Cached"), buffers = field("Buffers");
+            const reclaim = field("SReclaimable"), shmem = field("Shmem");
+            const cache = [cached, buffers, reclaim, shmem].every(v => v !== null) && free !== null
+                ? Math.max(0, Math.min(memoryTotal * 1024 - free, cached + buffers + reclaim - shmem)) : null;
+            root.vitalsMemory = memoryTotal > 0 ? {
+                total: memoryTotal * 1024, free, available, cache,
+                used: available === null ? null : Math.max(0, memoryTotal * 1024 - available),
+                occupied: cache === null ? null : memoryTotal * 1024 - free - cache,
+                swapTotal: field("SwapTotal"), swapFree: field("SwapFree")
+            } : null;
+        }
+'''),
+    ("        if (cpuLine) {\n", "        let sampled = false;\n        if (cpuLine) {\n"),
+    ("                cpuUsage = totalDiff > 0 && idleDiff >= 0 ?",
+     "                sampled = totalDiff > 0 && idleDiff >= 0 && idleDiff <= totalDiff;\n                cpuUsage = totalDiff > 0 && idleDiff >= 0 ?"),
+    ("const stats = match[2].trim().split(/\\s+/).map(Number);",
+     "const stats = match[2].trim().split(/\\s+/, 8).map(Number);"),
+    ("                if (totalDiff > 0)\n                    usage",
+     "                if (totalDiff > 0 && idleDiff >= 0 && idleDiff <= totalDiff)\n                    usage"),
+    ("        root.cpuCoreUsage = nextCoreUsage.map(core => core.usage);\n", '''        root.cpuCoreUsage = nextCoreUsage.map(core => core.usage);
+        if (root.vitalsWatching)
+            root.vitalsCpu = { usage: sampled ? root.cpuUsage : null, cores: nextCoreUsage };
+'''),
+], port_import=False, root=payload)
+
 patch("bar/island/IslandBarZones.qml", [
     ("CompositorService.isNiri && !zones.taken(kind)", "IrisWm.windowWorkspaceMap && !zones.taken(kind)"),
     ("ws.is_active || used[i] || i < all.length - 1",
@@ -267,6 +308,56 @@ patch("bar/IrisBar.qml", [
                 return TaskbarApps.togglePin(appId) ? "pin requested" : "unpin requested"'''),
 ])
 patch("bar/IrisIsland.qml", [
+    ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\n"),
+    ('''            : (root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d''',
+     '''            : (root.effectivePage === "vitals" ? Math.max(680, root.pageWidth)
+                : root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d'''),
+    ('''                            asynchronous: !cardPage.current
+                            sourceComponent: Flickable {
+                                width: cardLoader.width
+                                implicitHeight: Math.min(Math.round(520 * root.d), cardContent.implicitHeight)
+                                contentHeight: cardContent.implicitHeight
+                                clip: true
+                                IrisCardContent {
+                                    id: cardContent
+                                    width: parent.width
+                                    kind: cardPage.name
+                                    screenName: root.targetScreen?.name ?? ""
+                                    contentActive: cardPage.current && root.visualExpanded
+                                    bodyRadius: chassis.openRadius
+                                    bodyInset: root.padding
+                                    onNavigate: root.expanded = false
+                                }
+                            }''', '''                            asynchronous: !cardPage.current
+                            sourceComponent: cardPage.name === "vitals" ? vitalsPage : standardCard
+                            Component {
+                                id: vitalsPage
+                                VitalsPage {
+                                    width: cardLoader.width
+                                    monitoring: cardPage.current && root.visualExpanded
+                                    availableHeight: Math.max(0, (root.targetScreen?.height ?? 720) - 160 * root.d)
+                                    plateRadius: IrisStyle.concentric(chassis.openRadius, root.padding, IrisStyle.radiusRow)
+                                }
+                            }
+                            Component {
+                                id: standardCard
+                                Flickable {
+                                    width: cardLoader.width
+                                    implicitHeight: Math.min(Math.round(520 * root.d), cardContent.implicitHeight)
+                                    contentHeight: cardContent.implicitHeight
+                                    clip: true
+                                    IrisCardContent {
+                                        id: cardContent
+                                        width: parent.width
+                                        kind: cardPage.name
+                                        screenName: root.targetScreen?.name ?? ""
+                                        contentActive: cardPage.current && root.visualExpanded
+                                        bodyRadius: chassis.openRadius
+                                        bodyInset: root.padding
+                                        onNavigate: root.expanded = false
+                                    }
+                                }
+                            }'''),
     ('''fullscreenCovered: CompositorService.isNiri
         && GameMode.hasFullscreenOnOutput(root.targetScreen?.name ?? "")
         && !NiriService.inOverview''',
@@ -1512,7 +1603,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

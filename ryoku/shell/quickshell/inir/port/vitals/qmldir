@@ -1,0 +1,15 @@
+module qs.ryokuPort.vitals
+singleton VitalsFeed 1.0 VitalsFeed.qml
+VitalsPage 1.0 VitalsPage.qml
+VitalsOverview 1.0 VitalsOverview.qml
+VitalsCpu 1.0 VitalsCpu.qml
+VitalsGpu 1.0 VitalsGpu.qml
+VitalsMemory 1.0 VitalsMemory.qml
+VitalsDisk 1.0 VitalsDisk.qml
+VitalsNetwork 1.0 VitalsNetwork.qml
+VitalsHeader 1.0 VitalsHeader.qml
+VitalsTile 1.0 VitalsTile.qml
+VitalsGraph 1.0 VitalsGraph.qml
+VitalsBar 1.0 VitalsBar.qml
+VitalsStats 1.0 VitalsStats.qml
+VitalsRates 1.0 VitalsRates.qml
