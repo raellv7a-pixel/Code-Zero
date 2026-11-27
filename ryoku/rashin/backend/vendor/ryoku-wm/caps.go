@@ -12,6 +12,7 @@ type Capability string
 const (
 	CapWorkspaces            Capability = "workspaces"
 	CapSpecialWorkspace      Capability = "specialWorkspace"
+	CapQuickApps              Capability = "quickApps"
 	CapWorkspaceMoveToOutput Capability = "workspaceMoveToOutput"
 	CapWindowWorkspaceMap    Capability = "windowWorkspaceMap"
 	// CapWorkspaceFullscreenState means workspace frames authoritatively carry
@@ -118,7 +119,7 @@ const (
 // each one and a consumer never has to tell absent from false.
 func All() []Capability {
 	return []Capability{
-		CapWorkspaces, CapSpecialWorkspace, CapWorkspaceMoveToOutput,
+		CapWorkspaces, CapSpecialWorkspace, CapQuickApps, CapWorkspaceMoveToOutput,
 		CapWindowWorkspaceMap, CapWorkspaceFullscreenState, CapWindowGeometry, CapFocusHistory,
 		CapWindowRules, CapLayerRules, CapSubmap, CapGlobalShortcuts,
 		CapFocusGrab, CapWorkspaceSlideStyle,

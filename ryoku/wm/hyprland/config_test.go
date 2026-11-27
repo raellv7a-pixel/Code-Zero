@@ -18,12 +18,14 @@ import (
 // a press keybind must not carry it: this is written into settings.lua, so a
 // regression would silently change when shortcuts fire.
 func TestGenKeybindReleaseFlag(t *testing.T) {
-	press := genKeybind(Keybind{Keys: "SUPER + M", Action: "exec", Value: "kitty"})
-	if got, want := press, "hl.bind(\"SUPER + M\", hl.dsp.exec_cmd(\"kitty\"))\n"; got != want {
+	pressBind := Keybind{Keys: "SUPER + M", Action: "exec", Value: "kitty"}
+	press := genKeybind(pressBind)
+	if got, want := press, fmt.Sprintf("hl.bind(\"SUPER + M\", hl.dsp.exec_cmd(\"kitty\"), { description = %s })\n", luaStr(customQuickDescription(pressBind))); got != want {
 		t.Fatalf("press bind:\n got %q\nwant %q", got, want)
 	}
-	release := genKeybind(Keybind{Keys: "SUPER + M", Action: "exec", Value: "kitty", Release: true})
-	if got, want := release, "hl.bind(\"SUPER + M\", hl.dsp.exec_cmd(\"kitty\"), { release = true })\n"; got != want {
+	releaseBind := Keybind{Keys: "SUPER + M", Action: "exec", Value: "kitty", Release: true}
+	release := genKeybind(releaseBind)
+	if got, want := release, fmt.Sprintf("hl.bind(\"SUPER + M\", hl.dsp.exec_cmd(\"kitty\"), { release = true, description = %s })\n", luaStr(customQuickDescription(releaseBind))); got != want {
 		t.Fatalf("release bind:\n got %q\nwant %q", got, want)
 	}
 }
@@ -32,9 +34,11 @@ func TestGenKeybindReleaseFlag(t *testing.T) {
 // NumLock on and its NumLock-off twin, so it fires whichever way NumLock sits,
 // the same coverage the shipped families get. A non-numpad chord stays one bind.
 func TestGenKeybindNumpadTwin(t *testing.T) {
-	got := genKeybind(Keybind{Keys: "SUPER + KP_5", Action: "exec", Value: "kitty"})
-	want := "hl.bind(\"SUPER + KP_5\", hl.dsp.exec_cmd(\"kitty\"))\n" +
-		"hl.bind(\"SUPER + KP_Begin\", hl.dsp.exec_cmd(\"kitty\"))\n"
+	bind := Keybind{Keys: "SUPER + KP_5", Action: "exec", Value: "kitty"}
+	got := genKeybind(bind)
+	desc := luaStr(customQuickDescription(bind))
+	want := fmt.Sprintf("hl.bind(\"SUPER + KP_5\", hl.dsp.exec_cmd(\"kitty\"), { description = %s })\n"+
+		"hl.bind(\"SUPER + KP_Begin\", hl.dsp.exec_cmd(\"kitty\"), { description = %s })\n", desc, desc)
 	if got != want {
 		t.Fatalf("numpad custom bind:\n got %q\nwant %q", got, want)
 	}
@@ -164,6 +168,17 @@ func TestGenAppOverrideTranslucentBlur(t *testing.T) {
 	want = `hl.window_rule({ name = "ryoku-app-1", match = { class = "kitty" }, opacity = 0.9, no_blur = true })` + "\n"
 	if got := genAppOverride(0, base); got != want {
 		t.Fatalf("disabled blur:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestPreviewAccelerationProfile(t *testing.T) {
+	if cfg := fullConfigLua(defaultOverrides(), false); strings.Contains(cfg, "accel_profile") {
+		t.Fatalf("the device-default acceleration profile must not emit an invalid Lua value:\n%s", cfg)
+	}
+	flat := defaultOverrides()
+	flat.Input.AccelProfile = "flat"
+	if cfg := fullConfigLua(flat, false); !strings.Contains(cfg, `accel_profile = "flat"`) {
+		t.Fatalf("preview must apply an explicit acceleration profile:\n%s", cfg)
 	}
 }
 

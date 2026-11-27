@@ -221,7 +221,7 @@ func quickBindings(modulesDir string, o Overrides) []managedQuickBind {
 	entries := rebindEntries(o)
 	unbound := o.Unbinds
 	labels := make(map[string]string)
-	for _, row := range append(wm.ShippedBinds(), hyprShellBinds...) {
+	for _, row := range wm.ShippedBinds() {
 		for _, chord := range row.Expand() {
 			labels[wm.NormChord(chord)] = row.Label
 			for _, alias := range wm.NumpadAliases(chord) {

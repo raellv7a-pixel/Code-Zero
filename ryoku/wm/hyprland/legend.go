@@ -331,6 +331,7 @@ type parsedBind struct {
 	combo      string
 	comment    string
 	dispatcher string
+	module     string
 }
 
 var (
@@ -358,10 +359,14 @@ func parseBindsDir(dir string) []parsedBind {
 		if err != nil {
 			continue
 		}
-		if !strings.Contains(string(b), "hl.bind(K(") {
+		source := string(b)
+		if !strings.Contains(source, "hl.bind(K(") {
 			continue
 		}
-		out = append(out, parseBindsSrc(string(b))...)
+		for _, bind := range parseBindsSrc(source) {
+			bind.module = e.Name()
+			out = append(out, bind)
+		}
 	}
 	return out
 }

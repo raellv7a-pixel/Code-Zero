@@ -197,6 +197,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop save|preview <json>")
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop restore")
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop set-rebind <default> <chosen>")
+	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop quick-apps inspect <id> <chord>")
+	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop quick-apps save <json>")
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop plugins list")
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop plugins rebuild [--all|--stale] [--checkout <dir>] [<id>...]")
 	fmt.Fprintln(os.Stderr, "  ryoku-hub desktop plugins add [--inspect] <git-url> [<plugin>...]")
