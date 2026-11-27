@@ -1,0 +1,13 @@
+Clima corrigido · X-IA · X-Music
+
+• Clima: a Ilha volta a buscar previsão mesmo quando o NetworkManager marca a conexão como limitada. Atualização manual, localização e unidades foram preservadas.
+• X-IA, antes Rashin: novo visual no app, com navegação, conversas, inspetor e campo de mensagem no estilo da shell.
+• X-Music, antes Ryotunes: navegação, fila e controles de reprodução seguem a Style-X. Os dois apps acompanham as mudanças de tema sem reiniciar e preservam seus dados.
+
+Como instalar no Code-Zero x86_64
+
+1. Com a versão 2.33.87-8 instalada, abra Configurações → Atualizações, instale a 2.33.87-9 e escolha Reiniciar shell. Esse primeiro passo atualiza a shell e o próprio instalador.
+2. Volte a Atualizações e verifique de novo. X-IA e X-Music aparecem se os apps anteriores estiverem instalados. Clique em Instalar.
+3. Saia completamente do X-Music (não só minimize para a bandeja) e abra de novo. Termine os trabalhos ativos no X-IA, feche a janela e reinicie seu serviço com `systemctl --user try-restart ryoku-rashin.service` antes de reabrir.
+
+Os três pacotes e as assinaturas também estão anexados à release. Não é preciso atualizar o sistema inteiro. Se ainda estiver numa versão anterior a 2.33.87-8, instale antes o ryoku-shell assinado daquela release.

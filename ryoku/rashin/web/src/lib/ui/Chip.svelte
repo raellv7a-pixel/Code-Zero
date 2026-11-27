@@ -18,9 +18,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--s1);
-    height: 20px;
+    min-height: max(calc(20px * var(--density)), 1.6em);
     padding: 0 var(--s2);
-    border-radius: 4px;
+    border-radius: var(--radius);
     border: 1px solid var(--line);
     font-size: var(--f-micro);
     font-weight: 500;

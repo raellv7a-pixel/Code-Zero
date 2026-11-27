@@ -48,7 +48,7 @@
   }
 </script>
 
-<Card title="Rashin agent harness" gloss="作業" lead="Choose which ACP harness powers Agent and Chat. This does not change Prowl routing or the model you picked.">
+<Card title="X-IA agent harness" gloss="作業" lead="Choose which ACP harness powers Agent and Chat. This does not change Prowl routing or the model you picked.">
   {#if error}
     <Empty title="Chat agents are unavailable" body={error} />
   {:else if agents.length === 0}
@@ -89,7 +89,7 @@
 <style>
   .agent-name { flex: 1; color: inherit; font-weight: 500; }
   .state { min-width: 96px; text-align: right; color: var(--ink-faint); font-size: var(--f-small); }
-  .plate.on .state { color: color-mix(in srgb, var(--ink-on-bone) 65%, transparent); }
+  .plate.on .state { color: inherit; }
   .plate:disabled:not(.on) { cursor: default; opacity: 0.5; }
   .routing-result { margin-top: var(--s3); padding: var(--s3); border: 1px solid var(--line-soft); border-radius: var(--radius); color: var(--ink-dim); font-size: var(--f-small); }
   .routing-result.waiting { border-color: color-mix(in srgb, var(--alert) 45%, transparent); color: var(--alert); }

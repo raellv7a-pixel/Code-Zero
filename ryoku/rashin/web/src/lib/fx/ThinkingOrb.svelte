@@ -4,6 +4,7 @@
      clock. Monochrome, so it is ink on paper like everything else. -->
 <script lang="ts">
   import { MODE_FRAMES, paintFrame, resolvePreset, type OrbSize, type OrbState } from "thinking-orbs/engine";
+  import { theme } from "$lib/state/theme.svelte";
 
   interface Props {
     mode?: OrbState;
@@ -14,7 +15,7 @@
     label?: string;
   }
 
-  let { mode = "breathing", size = 20, speed = 1, paused = false, light = false, label }: Props = $props();
+  let { mode = "breathing", size = 20, speed = 1, paused = false, light, label }: Props = $props();
 
   let canvas: HTMLCanvasElement | undefined = $state();
 
@@ -41,13 +42,13 @@
     const { mode: key, speed: baseSpeed, opts } = resolvePreset(mode, size);
     const frameFn = MODE_FRAMES[key];
     const effSpeed = baseSpeed * speed;
-    const dark = !light;
+    const dark = !(light ?? theme.light);
     const frame = (tSec: number) => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, size, size);
       paintFrame(ctx, frameFn(size, tSec, opts), dark);
     };
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = theme.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced || paused) {
       frame(0.6);
       return;

@@ -40,6 +40,7 @@
   .prowl-sheet {
     display: grid;
     grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    gap: var(--s3);
     height: 100%;
     min-height: 0;
   }

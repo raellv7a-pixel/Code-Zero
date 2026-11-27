@@ -1,5 +1,5 @@
-<!-- The one button. `plate` is the bone inversion (the primary action),
-     `line` a hairline, `quiet` text alone. `armed` is the ui-ux rule that a
+<!-- `plate` is the primary action, `line` a bordered surface, and `quiet`
+     text alone. `armed` is the ui-ux rule that a
      control with nothing to act on is never offered as live. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -36,7 +36,7 @@
     align-items: center;
     justify-content: center;
     gap: var(--s2);
-    height: 32px;
+    min-height: max(calc(32px * var(--density)), 2.15em);
     padding: 0 var(--s4);
     border-radius: var(--radius);
     border: 1px solid transparent;
@@ -49,14 +49,14 @@
     transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
     user-select: none;
   }
-  .btn.sm { height: var(--ctl-h); padding: 0 var(--s3); font-size: var(--f-small); }
+  .btn.sm { min-height: var(--ctl-h); padding: 0 var(--s3); font-size: var(--f-small); }
   .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled { opacity: 0.45; cursor: default; }
 
-  .plate { background: var(--bone); color: var(--ink-on-bone); border-color: var(--bone); }
-  .plate:hover:not(:disabled) { background: color-mix(in srgb, var(--bone) 88%, var(--paper)); }
+  .plate { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .plate:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 90%, var(--paper)); }
 
-  .line { border-color: var(--line); background: transparent; }
+  .line { border-color: var(--line); background: var(--control); }
   .line:hover:not(:disabled) { background: var(--tint10); border-color: var(--line-strong); }
 
   .quiet { color: var(--ink-dim); padding: 0 var(--s2); }

@@ -47,12 +47,12 @@
     border-radius: var(--radius);
     border: 1px solid var(--line);
     color: var(--ink-dim);
-    background: transparent;
+    background: var(--control);
     flex: none;
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
   .ib:hover:not(:disabled) { background: var(--tint10); color: var(--ink); border-color: var(--line-strong); }
   .ib:active:not(:disabled) { transform: scale(0.96); }
-  .ib.active { background: var(--bone); color: var(--ink-on-bone); border-color: var(--bone); }
+  .ib.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .ib:disabled { opacity: 0.4; cursor: default; }
 </style>

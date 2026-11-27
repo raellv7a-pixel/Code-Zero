@@ -19,6 +19,7 @@ Singleton {
     property string checkError: ""
     property string installError: ""
     property string appliedVersion: ""
+    property bool appsApplied: false
     property string lastNotifiedTag: ""
     property real lastCheckedAt: 0
 
@@ -33,10 +34,13 @@ Singleton {
         if (operation === "install") return Translation.tr("Installing Style-X…");
         if (operation === "check" || !probeDone) return Translation.tr("Checking for Style-X updates…");
         if (appliedVersion) return Translation.tr("Style-X %1 was installed. Restart the shell to use it.").arg(appliedVersion);
+        if (appsApplied) return Translation.tr("Apps updated. Reopen X-Music and restart the X-IA service before reopening X-IA.");
         if (installError) return installError;
         if (checkError) return checkError;
         if (!helperPresent) return Translation.tr("The Style-X update helper is not installed.");
         if (release?.state === "unsupported") return Translation.tr("The signed release channel does not support this installation.");
+        if (available && release.pilotPending === false && release.apps?.length)
+            return Translation.tr("App updates available: %1").arg(release.apps.join(" · "));
         if (available) return Translation.tr("Installed: %1 · Available: %2").arg(release.installed).arg(release.version);
         if (release?.state === "current") return Translation.tr("Style-X %1 is up to date.").arg(release.installed);
         return Translation.tr("No update check yet.");
@@ -67,6 +71,7 @@ Singleton {
     function beginCheck(manual: bool): void {
         if (root.busy || !root.helperPresent || root.appliedVersion) return;
         if (manual) root.installError = "";
+        root.appsApplied = false;
         root.checkError = "";
         periodic.stop();
         root.operation = "check";
@@ -105,7 +110,10 @@ Singleton {
                 root.checkError = Translation.tr("Could not check for Style-X updates.") + (error ? "\n" + error : "");
         } else if (root.operation === "install") {
             if (normal && code === 0) {
-                root.appliedVersion = root.release.version;
+                if (root.release.pilotPending !== false)
+                    root.appliedVersion = root.release.version;
+                else
+                    root.appsApplied = true;
                 root.release = null;
             } else if (normal && code === 126) {
                 root.installError = Translation.tr("Update authorization was cancelled.");

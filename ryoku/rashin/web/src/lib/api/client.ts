@@ -13,8 +13,8 @@ export class ApiError extends Error {
   }
 }
 
-async function getJSON<T>(path: string): Promise<T> {
-  const r = await fetch(path, { headers: { accept: "application/json" } });
+async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, { headers: { accept: "application/json" }, signal });
   if (!r.ok) throw new ApiError(path, r.status);
   return (await r.json()) as T;
 }
@@ -67,7 +67,7 @@ export const api = {
   system: () => getJSON<Json>("/api/system"),
   doctor: (refresh = false) => getJSON<Json>("/api/doctor" + (refresh ? "?refresh=1" : "")),
   fix: (req: Json) => postJSON<Json>("/api/fix", req),
-  theme: () => getJSON<Json>("/api/theme"),
+  theme: (signal?: AbortSignal) => getJSON<Json>("/api/theme", signal),
   wallpaper: () => getJSON<Json>("/api/wallpaper"),
   vault: () => getJSON<Json>("/api/vault"),
   vaultFile: async (rel: string): Promise<string> => {

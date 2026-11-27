@@ -170,7 +170,7 @@
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failures.some((result) => result.reason instanceof ApiError && result.reason.code === "gateway_down")) {
       starting = true;
-      error = "Rashin is starting Prowl. This page will retry automatically.";
+      error = "X-IA is starting Prowl. This page will retry automatically.";
       retryTimer = window.setTimeout(() => void load(), 2_000);
     } else if (failures[0]) {
       error = errorText(failures[0].reason, "Check Prowl's gateway, then retry.");
@@ -683,7 +683,7 @@
   });
 </script>
 
-<Page title="Providers" gloss="提供" lead="Connect credentials and subscriptions, then Prowl makes their models available to Rashin and every routed harness.">
+<Page title="Providers" gloss="提供" lead="Connect credentials and subscriptions, then Prowl makes their models available to X-IA and every routed harness.">
   {#snippet tools()}
     <Button size="sm" busy={busy === "check-all"} onclick={() => void checkAll()}>Check all</Button>
     <Button size="sm" onclick={() => (importOpen = true)}>Import keys</Button>
@@ -691,7 +691,7 @@
   {/snippet}
 
   {#if loading}
-    <Empty title="Reading providers" body="Rashin is checking the provider directory, credentials, health, subscriptions, and recent key traffic." />
+    <Empty title="Reading providers" body="X-IA is checking the provider directory, credentials, health, subscriptions, and recent key traffic." />
   {:else}
     <div class="providers-grid">
       {#if error}

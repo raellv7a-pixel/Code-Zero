@@ -1,0 +1,543 @@
+--- a/services/Weather.qml
++++ b/services/Weather.qml
+@@ -37,20 +37,20 @@
+     }
+ 
+     property var data: ({
+-        uv: "0",
+-        humidity: "0%",
+-        sunrise: "--:--",
+-        sunset: "--:--",
+-        windDir: "N",
+-        wCode: "113",
++        uv: "",
++        humidity: "",
++        sunrise: "",
++        sunset: "",
++        windDir: "",
++        wCode: "",
+         description: "",
+         city: "",
+-        wind: "0 km/h",
+-        precip: "0 mm",
+-        visib: "10 km",
+-        press: "1013 hPa",
+-        temp: "--°C",
+-        tempFeelsLike: "--°C",
++        wind: "",
++        precip: "",
++        visib: "",
++        press: "",
++        temp: root.useUSCS ? "--°F" : "--°C",
++        tempFeelsLike: root.useUSCS ? "--°F" : "--°C",
+         lastRefresh: "--:--",
+         tempMax: "",
+         tempMin: "",
+@@ -185,7 +185,7 @@
+     }
+ 
+     function describeWeather(code, night): string {
+-        const weatherCode = String(code ?? "113")
++        const weatherCode = String(code ?? "")
+         if (weatherCode === "113" && night === true) return Translation.tr("Clear skies")
+         const descriptions = {
+             "113": Translation.tr("Sunny"),
+@@ -240,37 +240,44 @@
+         return descriptions[weatherCode] ?? Translation.tr("Unknown")
+     }
+ 
+-    function refineData(apiData) {
+-        if (!apiData?.current) return;
++    function _measurement(value, suffix): string {
++        if (typeof value === "string" && value.trim() !== "") value = Number(value)
++        return Number.isFinite(value) ? String(value) + suffix : ""
++    }
++
++    function refineData(apiData): bool {
++        if (!apiData?.current) return false;
+         
+         const current = apiData.current;
+         const astro = apiData.astronomy;
+         
+         let result = {};
+-        result.uv = current.uvIndex ?? "0";
+-        result.humidity = (current.humidity ?? 0) + "%";
+-        result.sunrise = astro?.sunrise ?? "--:--";
+-        result.sunset = astro?.sunset ?? "--:--";
+-        result.windDir = current.winddir16Point ?? "N";
+-        result.wCode = current.weatherCode ?? "113";
++        result.uv = root._measurement(current.uvIndex, "");
++        result.humidity = root._measurement(current.humidity, "%");
++        result.sunrise = astro?.sunrise ?? "";
++        result.sunset = astro?.sunset ?? "";
++        result.windDir = current.winddir16Point ?? "";
++        result.wCode = current.weatherCode ?? "";
+         result.description = root.describeWeather(result.wCode, root.isNightNow());
+         result.city = root.location.name || "Unknown";
+ 
+         if (root.useUSCS) {
+-            result.temp = (current.temp_F ?? 0) + "°F";
+-            result.tempFeelsLike = (current.FeelsLikeF ?? 0) + "°F";
+-            result.wind = (current.windspeedMiles ?? 0) + " mph";
+-            result.precip = (current.precipInches ?? 0) + " in";
+-            result.visib = (current.visibilityMiles ?? 0) + " mi";
+-            result.press = (current.pressureInches ?? 0) + " inHg";
++            result.temp = root._measurement(current.temp_F, "°F");
++            result.tempFeelsLike = root._measurement(current.FeelsLikeF, "°F");
++            result.wind = root._measurement(current.windspeedMiles, " mph");
++            result.precip = root._measurement(current.precipInches, " in");
++            result.visib = root._measurement(current.visibilityMiles, " mi");
++            result.press = root._measurement(current.pressureInches, " inHg");
+         } else {
+-            result.temp = (current.temp_C ?? 0) + "°C";
+-            result.tempFeelsLike = (current.FeelsLikeC ?? 0) + "°C";
+-            result.wind = (current.windspeedKmph ?? 0) + " km/h";
+-            result.precip = (current.precipMM ?? 0) + " mm";
+-            result.visib = (current.visibility ?? 0) + " km";
+-            result.press = (current.pressure ?? 0) + " hPa";
+-        }
++            result.temp = root._measurement(current.temp_C, "°C");
++            result.tempFeelsLike = root._measurement(current.FeelsLikeC, "°C");
++            result.wind = root._measurement(current.windspeedKmph, " km/h");
++            result.precip = root._measurement(current.precipMM, " mm");
++            result.visib = root._measurement(current.visibility, " km");
++            result.press = root._measurement(current.pressure, " hPa");
++        }
++
++        if (!result.temp) return false;
+ 
+         // Daily + hourly forecast from wttr.in j1 `weather` array
+         const days = Array.isArray(apiData.weather) ? apiData.weather : []
+@@ -279,18 +286,17 @@
+         let forecast = []
+         for (let i = 0; i < days.length; i++) {
+             const d = days[i]
+-            const hi = uscs ? d.maxtempF : d.maxtempC
+-            const lo = uscs ? d.mintempF : d.mintempC
+-            const code = d?.hourly?.[4]?.weatherCode ?? d?.hourly?.[0]?.weatherCode ?? "113"
++            const hi = root._measurement(uscs ? d?.maxtempF : d?.maxtempC, tUnit)
++            const lo = root._measurement(uscs ? d?.mintempF : d?.mintempC, tUnit)
++            if (!hi || !lo) continue
++            const code = d?.hourly?.[4]?.weatherCode ?? d?.hourly?.[0]?.weatherCode ?? ""
+             forecast.push({
+                 dayName: i === 0 ? Translation.tr("Today") : root._dayName(d.date),
+-                code: String(code),
+-                hi: (hi ?? "--") + tUnit, lo: (lo ?? "--") + tUnit,
+-                hiVal: parseFloat(hi), loVal: parseFloat(lo)
++                code: String(code), hi: hi, lo: lo, hiVal: parseFloat(hi), loVal: parseFloat(lo)
+             })
++            if (i === 0) { result.tempMax = hi; result.tempMin = lo }
+         }
+         result.forecast = forecast
+-        if (forecast.length > 0) { result.tempMax = forecast[0].hi; result.tempMin = forecast[0].lo }
+ 
+         // Hourly: flatten today+tomorrow, keep upcoming 3-hourly slots
+         let hourly = []
+@@ -299,16 +305,18 @@
+             const hrs = days[di]?.hourly ?? []
+             for (let hi2 = 0; hi2 < hrs.length; hi2++) {
+                 const h = hrs[hi2]
+-                const hour = Math.floor(parseInt(h.time ?? "0") / 100)
+-                if (di === 0 && hour < nowH - 1) continue
++                const hour = Math.floor(parseInt(h?.time) / 100)
++                const temp = root._measurement(uscs ? h?.tempF : h?.tempC, "°")
++                if (!temp || !Number.isFinite(hour) || (di === 0 && hour < nowH - 1)) continue
+                 hourly.push({
+                     label: (hour < 10 ? "0" + hour : "" + hour) + ":00",
+-                    temp: (uscs ? h.tempF : h.tempC) + "°",
+-                    code: String(h.weatherCode ?? "113"),
++                    temp: temp,
++                    code: String(h.weatherCode ?? ""),
+                     isNight: hour < 6 || hour >= 19
+                 })
+             }
+         }
++        if (!forecast.length || !hourly.length) return false
+         result.hourly = hourly.slice(0, 8)
+ 
+         result.lastRefresh = Qt.formatTime(new Date(), "hh:mm");
+@@ -316,10 +324,11 @@
+         root._stamp()
+         console.info("[Weather] Updated:", result.temp, root.redactedLogCity(result.city));
+         root.fetchAirQuality();
++        return true;
+     }
+ 
+     function _degToCompass(deg): string {
+-        if (deg === undefined || deg === null || isNaN(deg)) return "N"
++        if (!Number.isFinite(deg)) return ""
+         const dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+         const idx = Math.round(((deg % 360) / 22.5)) % 16
+         return dirs[idx]
+@@ -338,7 +347,7 @@
+             80: "353", 81: "356", 82: "359", 85: "368", 86: "371",
+             95: "200", 96: "386", 99: "392"
+         }
+-        return m[c] ?? "113"
++        return m[c] ?? ""
+     }
+ 
+     // Short localized weekday from an ISO-ish date string ("2026-06-07").
+@@ -350,75 +359,77 @@
+         return Translation.locale.toString(d, "ddd")
+     }
+ 
+-    function refineOpenMeteoData(apiData): void {
++    function refineOpenMeteoData(apiData): bool {
+         const current = apiData?.current
+-        if (!current) return
+-
+-        const units = apiData?.current_units ?? {}
+-        const daily = apiData?.daily ?? {}
+-        const sunrise = daily?.sunrise?.[0] ?? ""
+-        const sunset = daily?.sunset?.[0] ?? ""
++        if (!Number.isFinite(current?.temperature_2m) || !current?.time) return false
++
++        const units = apiData.current_units ?? {}
++        const daily = apiData.daily ?? {}
++        const hours = apiData.hourly ?? {}
++        const hourStart = current.time.slice(0, 13) + ":00"
++        const hourIndex = hours.time?.indexOf(hourStart) ?? -1
++        const meters = hours.visibility?.[hourIndex]
++        const imperial = (units.temperature_2m ?? (root.useUSCS ? "°F" : "°C")) === "°F"
++        const tUnit = imperial ? "°F" : "°C"
++        const sunrise = daily.sunrise?.[0] ?? ""
++        const sunset = daily.sunset?.[0] ?? ""
+ 
+         let result = {}
+-        result.uv = "0"
+-        result.humidity = (current.relative_humidity_2m ?? 0) + "%"
+-        result.sunrise = sunrise ? sunrise.split("T")[1] ?? sunrise : "--:--"
+-        result.sunset = sunset ? sunset.split("T")[1] ?? sunset : "--:--"
++        result.uv = root._measurement(hours.uv_index?.[hourIndex], "")
++        result.humidity = root._measurement(current.relative_humidity_2m, "%")
++        result.sunrise = sunrise.split("T")[1] ?? sunrise
++        result.sunset = sunset.split("T")[1] ?? sunset
+         result.windDir = root._degToCompass(current.wind_direction_10m)
+-        // Current conditions speak wttr codes too, like the daily and hourly rows.
+-        result.wCode = root._wmoToWttr(current.weather_code ?? 0)
+-        result.description = root.describeWeather(result.wCode, root.isNightNow())
++        result.wCode = root._wmoToWttr(current.weather_code)
++        result.description = root.describeWeather(result.wCode, current.is_day === 0)
+         result.city = root.location.name || "Unknown"
+-
+-        result.temp = (current.temperature_2m ?? 0) + (units.temperature_2m ?? (root.useUSCS ? "°F" : "°C"))
+-        result.tempFeelsLike = (current.apparent_temperature ?? 0) + (units.apparent_temperature ?? (root.useUSCS ? "°F" : "°C"))
+-        result.wind = (current.wind_speed_10m ?? 0) + " " + (units.wind_speed_10m ?? (root.useUSCS ? "mph" : "km/h"))
+-        result.precip = (current.precipitation ?? 0) + " " + (units.precipitation ?? (root.useUSCS ? "in" : "mm"))
+-        result.visib = (current.visibility ?? 0) + " " + (units.visibility ?? (root.useUSCS ? "mi" : "km"))
+-        result.press = (current.pressure_msl ?? 0) + " " + (units.pressure_msl ?? (root.useUSCS ? "inHg" : "hPa"))
+-
+-        // Daily forecast
+-        const tUnit2 = units.temperature_2m ?? (root.useUSCS ? "°F" : "°C")
+-        const dCodes = daily?.weather_code ?? []
+-        const dHi = daily?.temperature_2m_max ?? []
+-        const dLo = daily?.temperature_2m_min ?? []
+-        const dTimes = daily?.time ?? []
+-        let forecast = []
+-        for (let i = 0; i < dTimes.length; i++) {
+-            forecast.push({
+-                dayName: i === 0 ? Translation.tr("Today") : root._dayName(dTimes[i]),
+-                code: root._wmoToWttr(dCodes[i]),
+-                hi: (Math.round(dHi[i] ?? 0)) + tUnit2, lo: (Math.round(dLo[i] ?? 0)) + tUnit2,
+-                hiVal: dHi[i], loVal: dLo[i]
++        result.temp = root._measurement(current.temperature_2m, tUnit)
++        result.tempFeelsLike = root._measurement(current.apparent_temperature, units.apparent_temperature ?? tUnit)
++        result.wind = root._measurement(current.wind_speed_10m, " " + (units.wind_speed_10m ?? (imperial ? "mph" : "km/h")))
++        result.precip = root._measurement(current.precipitation, " " + (units.precipitation ?? (imperial ? "in" : "mm")))
++        // Open-Meteo always returns visibility in metres and pressure in hPa.
++        result.visib = Number.isFinite(meters) ? (meters / (imperial ? 1609.344 : 1000)).toFixed(1) + (imperial ? " mi" : " km") : ""
++        result.press = !Number.isFinite(current.pressure_msl) ? ""
++            : imperial ? (current.pressure_msl * 0.029529983).toFixed(2) + " inHg" : current.pressure_msl + " hPa"
++
++        const forecast = []
++        for (let i = 0; i < (daily.time?.length ?? 0); i++) {
++            const hi = daily.temperature_2m_max?.[i]
++            const lo = daily.temperature_2m_min?.[i]
++            if (!Number.isFinite(hi) || !Number.isFinite(lo)) continue
++            const today = daily.time[i] === current.time.slice(0, 10)
++            const row = {
++                dayName: today ? Translation.tr("Today") : root._dayName(daily.time[i]),
++                code: root._wmoToWttr(daily.weather_code?.[i]),
++                hi: Math.round(hi) + tUnit, lo: Math.round(lo) + tUnit,
++                hiVal: hi, loVal: lo
++            }
++            forecast.push(row)
++            if (today) { result.tempMax = row.hi; result.tempMin = row.lo }
++        }
++
++        // Both series use the forecast location's wall clock, not the shell's.
++        const hourly = []
++        for (let i = 0; i < (hours.time?.length ?? 0) && hourly.length < 8; i++) {
++            const time = hours.time[i]
++            const temp = hours.temperature_2m?.[i]
++            if (time < hourStart || !Number.isFinite(temp)) continue
++            hourly.push({
++                label: time.slice(11, 16),
++                temp: Math.round(temp) + "°",
++                code: root._wmoToWttr(hours.weather_code?.[i]),
++                isNight: hours.is_day?.[i] === 0
+             })
+         }
++        if (!forecast.length || !hourly.length) return false
+         result.forecast = forecast
+-        if (forecast.length > 0) { result.tempMax = forecast[0].hi; result.tempMin = forecast[0].lo }
+-
+-        // Hourly forecast — upcoming slots from now
+-        const hTimes = apiData?.hourly?.time ?? []
+-        const hTemps = apiData?.hourly?.temperature_2m ?? []
+-        const hCodes = apiData?.hourly?.weather_code ?? []
+-        const nowMs = new Date().getTime()
+-        let hourly = []
+-        for (let i = 0; i < hTimes.length && hourly.length < 8; i++) {
+-            const t = new Date(hTimes[i])
+-            if (isNaN(t.getTime()) || t.getTime() < nowMs - 3600000) continue
+-            const hour = t.getHours()
+-            hourly.push({
+-                label: Qt.formatTime(t, "hh:mm"),
+-                temp: Math.round(hTemps[i] ?? 0) + "°",
+-                code: root._wmoToWttr(hCodes[i]),
+-                isNight: hour < 6 || hour >= 19
+-            })
+-        }
+         result.hourly = hourly
+-
+         result.lastRefresh = Qt.formatTime(new Date(), "hh:mm")
+         root.data = result
+         root._stamp()
+         console.info("[Weather] Updated via Open-Meteo:", result.temp, root.redactedLogCity(result.city))
+         root.fetchAirQuality()
++        return true
+     }
+ 
+     function fetchWeatherFallback(): void {
+@@ -432,20 +443,19 @@
+         const tempUnit = root.useUSCS ? "fahrenheit" : "celsius"
+         const windUnit = root.useUSCS ? "mph" : "kmh"
+         const precipUnit = root.useUSCS ? "inch" : "mm"
+-        const visUnit = root.useUSCS ? "mile" : "km"
+         const url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
+             + "&longitude=" + lon
+-            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,visibility"
+-            + "&hourly=temperature_2m,weather_code"
++            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,is_day"
++            + "&hourly=temperature_2m,weather_code,visibility,uv_index,is_day"
+             + "&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min"
+             + "&forecast_days=7"
+             + "&timezone=auto"
+             + "&temperature_unit=" + tempUnit
+             + "&wind_speed_unit=" + windUnit
+             + "&precipitation_unit=" + precipUnit
+-            + "&visibility_unit=" + visUnit
+-
+-        openMeteoFetcher.command = ["curl", "-s", "--max-time", "15", url]
++
++        openMeteoFetcher.requestedUSCS = root.useUSCS
++        openMeteoFetcher.command = ["curl", "-fsS", "--max-time", "15", url]
+         openMeteoFetcher.running = true
+     }
+ 
+@@ -493,7 +503,9 @@
+ 
+     // Resolve location: manual coords > manual city > GPS > IP auto-detect
+     function resolveLocation(): void {
+-        if (!Network.online) return;
++        // NetworkManager may mark a working connection "limited" when only
++        // its connectivity probe fails. Let the providers decide reachability.
++        if (!root.enabled || !Config.ready) return;
+         if (gpsLocator.running || ipLocator.running || fallbackLocator.running
+                 || forwardGeocoder.running || reverseGeocoder.running || fetcher.running) {
+             return;
+@@ -510,7 +522,7 @@
+             };
+             if (!root.configCity) {
+                 // Reverse geocode to get a nice city name
+-                reverseGeocoder.command = ["curl", "-s", "--max-time", "10",
++                reverseGeocoder.command = ["curl", "-s", "--max-time", "10", "-A", "Code-Zero/Style-X",
+                     "https://nominatim.openstreetmap.org/reverse?format=json&lat=" + root.configLat + "&lon=" + root.configLon + "&zoom=10&accept-language=" + root.placeLanguage];
+                 reverseGeocoder.running = true;
+             } else {
+@@ -523,7 +535,7 @@
+             // User provided city name — forward geocode for coordinates + validated name
+             console.info("[Weather] Using manual city:", root.redactedLogLocationName(root.configCity));
+             const q = encodeURIComponent(root.configCity);
+-            forwardGeocoder.command = ["curl", "-s", "--max-time", "10",
++            forwardGeocoder.command = ["curl", "-s", "--max-time", "10", "-A", "Code-Zero/Style-X",
+                 "https://nominatim.openstreetmap.org/search?format=jsonv2&q=" + q + "&limit=5&addressdetails=1&accept-language=" + root.placeLanguage];
+             forwardGeocoder.running = true;
+             return;
+@@ -548,10 +560,11 @@
+ 
+     // Step 2: Fetch weather using coordinates (precise) or city name (fallback)
+     function fetchWeather(): void {
+-        if (!root.location.valid || fetcher.running) return;
+-
+-        // Skip primary provider (wttr.in) if it has failed repeatedly — go straight to Open-Meteo
+-        if (root._primaryFailCount >= 3 && Date.now() < root._primaryFailUntil) {
++        if (!root.location.valid || fetcher.running || openMeteoFetcher.running) return;
++
++        // Only bypass wttr.in when the coordinate-only fallback can run.
++        if ((root.location.lat !== 0 || root.location.lon !== 0)
++                && root._primaryFailCount >= 3 && Date.now() < root._primaryFailUntil) {
+             root.fetchWeatherFallback();
+             return;
+         }
+@@ -576,8 +589,8 @@
+     // Epoch ms of the last successful refresh; kept across restarts through the cache.
+     property double lastUpdated: 0
+     readonly property bool hasData: lastUpdated > 0
+-    // Shown data that is not current: no internet, or older than two refresh intervals.
+-    readonly property bool stale: hasData && (!Network.online || (_clockTick, Date.now() - lastUpdated > 2 * Math.max(root.fetchInterval, 600000)))
++    // Provider data can be fresh even when the connectivity probe is limited.
++    readonly property bool stale: hasData && (_clockTick, Date.now() - lastUpdated > 2 * Math.max(root.fetchInterval, 600000))
+ 
+     // When the shown data was fetched: the time today, the weekday and time before that.
+     readonly property string updatedLabel: {
+@@ -589,6 +602,8 @@
+     }
+ 
+     function _stamp(): void {
++        retryTimer.stop()
++        root._retryCount = 0
+         root.lastUpdated = Date.now()
+         weatherCache.setText(JSON.stringify({ savedAt: root.lastUpdated, data: root.data }))
+     }
+@@ -619,7 +634,7 @@
+     }
+ 
+     function getData(): void {
+-        if (!Network.online) return;
++        if (!root.enabled || !Config.ready) return;
+         if (root.location.valid) {
+             fetchWeather();
+         } else {
+@@ -629,6 +644,13 @@
+ 
+     // Force refresh (useful for settings UI "refresh now" button)
+     function forceRefresh(): void {
++        if (!root.enabled || !Config.ready) return;
++        if (root.hasRunningRequests()) {
++            root._forceRefreshPending = true;
++            pendingForceRefreshTimer.restart();
++            return;
++        }
++        retryTimer.stop();
+         console.info("[Weather] Force refresh requested");
+         root._forceRefreshPending = false;
+         root.location = { valid: false, lat: 0, lon: 0, name: "" };
+@@ -637,11 +659,6 @@
+         root._primaryFailCount = 0;
+         root._primaryFailUntil = 0;
+         root._markAqiUnavailable();
+-        if (root.hasRunningRequests()) {
+-            root._forceRefreshPending = true;
+-            pendingForceRefreshTimer.restart();
+-            return;
+-        }
+         resolveLocation();
+     }
+ 
+@@ -658,7 +675,7 @@
+         interval: Math.min(5000 * Math.pow(2, root._retryCount), 80000)
+         repeat: false
+         onTriggered: {
+-            if (root._retryCount < 5 && Network.online) {
++            if (root._retryCount < 5 && root.enabled && Config.ready) {
+                 root._retryCount++;
+                 console.info("[Weather] Retry attempt", root._retryCount);
+                 if (!root.location.valid) {
+@@ -684,7 +701,7 @@
+                 return;
+             root._forceRefreshPending = false;
+             pendingForceRefreshTimer.stop();
+-            root.resolveLocation();
++            root.forceRefresh();
+         }
+     }
+ 
+@@ -697,8 +714,7 @@
+             root._lastCity = root.configCity;
+             root._lastLat = root.configLat;
+             root._lastLon = root.configLon;
+-            root.location = { valid: false, lat: 0, lon: 0, name: "" };
+-            root.resolveLocation();
++            root.forceRefresh();
+         }
+     }
+ 
+@@ -742,14 +758,24 @@
+     onConfigLatChanged: {
+         if (!Config.ready || !root.enabled || !root._initialized) return;
+         if (root.configLat === root._lastLat) return;
+-        if (root.hasManualCoords) locationDebounceTimer.restart();
++        locationDebounceTimer.restart();
+     }
+     onConfigLonChanged: {
+         if (!Config.ready || !root.enabled || !root._initialized) return;
+         if (root.configLon === root._lastLon) return;
+-        if (root.hasManualCoords) locationDebounceTimer.restart();
++        locationDebounceTimer.restart();
++    }
++
++    onEnableGPSChanged: {
++        if (Config.ready && root.enabled && root._initialized && !root.hasManualCoords && !root.hasManualCity)
++            locationDebounceTimer.restart();
+     }
+ 
++    Component.onCompleted: {
++        if (Config.ready && root.enabled && !root._initialized)
++            startupDelayTimer.restart()
++    }
++
+     Connections {
+         target: Config
+         function onReadyChanged() {
+@@ -899,7 +925,7 @@
+                         root.location = { valid: true, lat: lat, lon: lon, name: "" };
+                         console.info("[Weather] GPS location:", root.redactedLogCoordinates(lat, lon));
+                         // Reverse geocode for display name
+-                        reverseGeocoder.command = ["curl", "-s", "--max-time", "10",
++                        reverseGeocoder.command = ["curl", "-s", "--max-time", "10", "-A", "Code-Zero/Style-X",
+                             "https://nominatim.openstreetmap.org/reverse?format=json&lat=" + lat + "&lon=" + lon + "&zoom=10&accept-language=" + root.placeLanguage];
+                         reverseGeocoder.running = true;
+                         return;
+@@ -1045,7 +1071,7 @@
+                         astronomy: weatherPayload?.astronomy ?? weatherPayload?.weather?.[0]?.astronomy?.[0],
+                         weather: weatherPayload?.weather
+                     }
+-                    root.refineData(normalized);
++                    if (!root.refineData(normalized)) throw new Error("Missing conditions or forecast");
+                     root._emptyResponseCount = 0;
+                     root._primaryFailCount = 0; // Reset on success
+                 } catch (e) {
+@@ -1077,16 +1103,18 @@
+ 
+     Process {
+         id: openMeteoFetcher
++        property bool requestedUSCS: false
+         command: ["curl", "-s", "--max-time", "15", ""]
+         stdout: StdioCollector {
+             onStreamFinished: {
++                if (openMeteoFetcher.requestedUSCS !== root.useUSCS) return
+                 const payload = text.trim()
+                 if (payload.length === 0) {
+                     retryTimer.start()
+                     return
+                 }
+                 try {
+-                    root.refineOpenMeteoData(JSON.parse(payload))
++                    if (!root.refineOpenMeteoData(JSON.parse(payload))) throw new Error("Missing conditions or forecast")
+                     root._emptyResponseCount = 0
+                 } catch (e) {
+                     console.warn("[Weather] Open-Meteo parse error:", e.message)
+@@ -1095,7 +1123,9 @@
+             }
+         }
+         onExited: (code) => {
+-            if (code !== 0) {
++            if (openMeteoFetcher.requestedUSCS !== root.useUSCS) {
++                Qt.callLater(() => root.getData())
++            } else if (code !== 0) {
+                 console.warn("[Weather] Open-Meteo fetch failed, code:", code)
+                 retryTimer.start()
+             }

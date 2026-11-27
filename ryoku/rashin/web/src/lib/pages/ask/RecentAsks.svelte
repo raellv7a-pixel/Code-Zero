@@ -43,7 +43,7 @@
     {/snippet}
     <div class="recent-body">
       {#if error}
-        <Empty title="Recent asks are unavailable" body="Start the Rashin daemon, then return here to load the shared history." />
+        <Empty title="Recent asks are unavailable" body="Start the X-IA service, then return here to load the shared history." />
       {:else if asks.length === 0}
         <Empty title="No recent asks" body="Finished Ask answers will appear here." />
       {:else}

@@ -1,12 +1,13 @@
-/* Rashin speaks the desktop's language (docs/ui-ux.md): bone on black, one
-   contrast-solved ink ramp, emphasis by inversion, hairlines instead of
-   shadows, Latin named and kanji sealed. The palette below is the signature
-   default; theme.svelte.ts repaints the roles from /api/theme so the console
-   wears the wallpaper exactly as Tokens.qml does. */
+/* Ryoku fallback tokens, overlaid with the active Style-X roles and
+   appearance by theme.svelte.ts. All page and control colors are semantic. */
 
 :root {
   --paper: #000000;
   --paper-lift: #0a0a0a;
+  --backdrop: var(--paper);
+  --on-backdrop: var(--ink);
+  --panel: var(--paper-lift);
+  --control: color-mix(in srgb, var(--ink) 7%, var(--panel));
   --ink: #cdc4ba;
   --ink-dim: #b0a9a0;
   --ink-mute: #958f87;
@@ -14,45 +15,68 @@
   --bone: #cdc4ba;
   --ink-on-bone: #000000;
   --sun: #e2342a;
+  --on-sun: var(--ink-on-bone);
+  --accent: var(--bone);
+  --on-accent: var(--ink-on-bone);
+  --secondary: var(--bone);
+  --on-secondary: var(--ink-on-bone);
+  --tertiary: var(--bone);
+  --on-tertiary: var(--ink-on-bone);
   --alert: #e2342a;
+  --on-alert: var(--ink-on-bone);
 
-  --line: color-mix(in srgb, var(--ink) 26%, transparent);
-  --line-soft: color-mix(in srgb, var(--ink) 13%, transparent);
-  --line-strong: color-mix(in srgb, var(--ink) 42%, transparent);
+  --line: var(--theme-outline-variant, color-mix(in srgb, var(--ink) 26%, transparent));
+  --line-soft: var(--theme-outline-variant, color-mix(in srgb, var(--ink) 13%, transparent));
+  --line-strong: var(--theme-outline, color-mix(in srgb, var(--ink) 42%, transparent));
   --tint5: color-mix(in srgb, var(--ink) 5%, transparent);
   --tint10: color-mix(in srgb, var(--ink) 10%, transparent);
   --tint16: color-mix(in srgb, var(--ink) 16%, transparent);
   --scrim: color-mix(in srgb, var(--paper) 72%, transparent);
 
-  --display: "Fraunces", Georgia, serif;
-  --ui: "Space Grotesk", system-ui, sans-serif;
-  --mono: "Space Mono", ui-monospace, monospace;
+  --display: var(--theme-font-display, "Fraunces"), "Fraunces", Georgia, serif;
+  --ui: var(--theme-font-ui, "Space Grotesk"), "Space Grotesk", system-ui, sans-serif;
+  --mono: var(--theme-font-mono, "Space Mono"), "Space Mono", ui-monospace, monospace;
   --jp: "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
 
-  --f-title: 32px;
-  --f-hero: 34px;
-  --f-value: 26px;
-  --f-row: 15px;
-  --f-body: 14px;
-  --f-small: 13px;
-  --f-micro: 11px;
-  --f-tiny: 9px;
+  --scale: 1;
+  --f-title: calc(32px * var(--scale));
+  --f-hero: calc(36px * var(--scale));
+  --f-value: calc(26px * var(--scale));
+  --f-row: calc(15px * var(--scale));
+  --f-body: calc(14px * var(--scale));
+  --f-small: calc(13px * var(--scale));
+  --f-micro: calc(11px * var(--scale));
+  --f-tiny: calc(9px * var(--scale));
 
-  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --density: 1;
+  --s1: calc(4px * var(--density));
+  --s2: calc(8px * var(--density));
+  --s3: calc(12px * var(--density));
+  --s4: calc(16px * var(--density));
+  --s5: calc(24px * var(--density));
+  --s6: calc(32px * var(--density));
+  --s7: calc(48px * var(--density));
   --radius: 6px;
   --island-radius: 12px;
-  --row-h: 48px;
-  --ctl-h: 26px;
-  --rail-w: 268px;
+  --row-h: max(calc(48px * var(--density)), 2.7em);
+  --ctl-h: max(calc(26px * var(--density)), 1.9em);
+  --rail-w: clamp(208px, 21cqi, 272px);
   --measure: 76ch;
   --track-label: 0.14em;
   --track-mark: 0.22em;
 
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --t-fast: 140ms;
+  --t-fast: calc(var(--t-mid) * 0.58);
   --t-mid: 240ms;
-  --t-slow: 520ms;
+  --t-slow: calc(var(--t-mid) * 2.17);
+}
+
+:root.style-x {
+  --accent: var(--sun);
+  --on-accent: var(--on-sun);
+  --ink-mute: var(--ink-dim);
+  --ink-faint: color-mix(in srgb, var(--ink-dim) 86%, var(--paper));
 }
 
 @font-face { font-family: "Fraunces"; font-weight: 300 600; font-display: swap;
@@ -78,8 +102,8 @@ html, body { height: 100%; }
 
 body {
   margin: 0;
-  background: var(--paper);
-  color: var(--ink-dim);
+  background: var(--backdrop);
+  color: var(--on-backdrop);
   font-family: var(--ui);
   font-size: var(--f-body);
   line-height: 1.5;
@@ -99,10 +123,10 @@ code, kbd, pre, samp { font-family: var(--mono); }
 img, canvas, svg { display: block; }
 hr { border: 0; border-top: 1px solid var(--line-soft); }
 
-::selection { background: var(--bone); color: var(--ink-on-bone); }
+::selection { background: var(--accent); color: var(--on-accent); }
 
 :focus-visible {
-  outline: 1px solid var(--bone);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius);
 }
@@ -128,6 +152,13 @@ hr { border: 0; border-top: 1px solid var(--line-soft); }
 .t-jp { font-family: var(--jp); color: var(--ink-faint); font-size: var(--f-small); }
 
 /* Motion is a reply to an action; at rest the page is still. */
+.reduce-motion *, .reduce-motion *::before, .reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

@@ -102,6 +102,8 @@ patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/shelf.patch" > /dev/
   fail 'could not apply the Style-X Shelf port'
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/vitals.patch" > /dev/null ||
   fail 'could not apply the Style-X Vitals port'
+patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/weather.patch" > /dev/null ||
+  fail 'could not apply the Style-X Weather port'
 install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" "$payload/scripts/detect_sensors.py"
 
 # Keep stock services for private compositor APIs. Neutral Style-X surfaces
@@ -133,6 +135,7 @@ install -m 644 -- "$port/RecorderStatus.qml" "$payload/services/RecorderStatus.q
 rm -- "$payload/scripts/videos/record.sh" "$payload/scripts/videos/recorder-pids.sh"
 cp -a -- "$root/ryoku/shell/quickshell/ryoshot" "$payload/ryoshot"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/IrisAppAppearance.qml" "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
@@ -173,6 +176,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
   'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
+  'IrisAppAppearance 1.0 IrisAppAppearance.qml' \
   'singleton IrisRyokuSettingsState 1.0 IrisRyokuSettingsState.qml' \
   'singleton IrisShellSettings 1.0 IrisShellSettings.qml' \
   'singleton IrisDisplaySettings 1.0 IrisDisplaySettings.qml' \
@@ -649,6 +653,8 @@ patch("settings/IrisThemes.qml", [
         { path: "iris.appearance.theme.edges", fallback: "light" },'''),
 ], port_import=False)
 patch("ShellIrisPanelsImpl.qml", [
+    ("    IrisAppsSync {}", """    IrisAppsSync {}
+    IrisAppAppearance { active: Config.ready && IrisGate.official }"""),
     ("import Quickshell\n", "import Quickshell\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
     ('''        extraCondition: !(GlobalStates.barOpen
             && (Config.options?.enabledPanels ?? []).includes("irisBar"))

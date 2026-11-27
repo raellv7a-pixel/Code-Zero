@@ -21,9 +21,17 @@ The core desktop and app suite both use this path. Kitty, btop and the Qt
 palette render every time; GTK and the opted-in application templates render
 behind the app-suite switch.
 
-Ryotunes, the native music client, joins the suite too: matugen renders its
-Material 3 palette as a Ryoku skin at `~/.config/ryotunes/skins/matugen/skin.json`,
-which the client loads as its "System" theme.
+Matugen renders the native music client's fallback **System** theme at
+`~/.config/ryotunes/skins/matugen/skin.json`.
+
+### Style-X applications
+
+X-IA and X-Music follow the active Style-X design without duplicating its palette
+or presets. The shell publishes its resolved colours, fonts, density, corners
+and motion preferences atomically in `$XDG_RUNTIME_DIR/code-zero-style-x-theme.json`.
+When Style-X is not active, the apps fall back to their existing Ryoku theme
+source. App data and integrations retain their identifiers; the new names are
+the ones shown in the windows, launchers and settings.
 
 ### Terminal readouts and prompts
 

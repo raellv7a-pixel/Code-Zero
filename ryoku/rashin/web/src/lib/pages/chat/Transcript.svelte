@@ -96,7 +96,8 @@
       <section class="empty-chat">
         {#if lane === "ryoku"}
           <NeedleFace {seed} size={72} mood={banner.state === "dead" ? "sleeping" : "idle"} label="The Needle" />
-          <p>What should we look at on this machine?</p>
+          <p>What are we working on today?</p>
+          <span class="empty-copy">Ask the Needle about your machine or pick up a task here in X-IA.</span>
           <div class="suggestions" aria-label="Suggested prompts">
             <button type="button" onclick={() => onsuggest("What is using the most memory?")}>What is using the most memory?</button>
             <button type="button" onclick={() => onsuggest("Explain my keybinds")}>Explain my keybinds</button>
@@ -105,7 +106,7 @@
           <a class="lane-link" href="#/wiki">New here? Start with the wiki</a>
         {:else}
           <p>Chat with {harnessName || "Hermes"}</p>
-          <span class="empty-copy">This lane knows nothing about this machine by design.</span>
+          <span class="empty-copy">A separate conversation without machine context.</span>
           <a class="lane-link" href="#/agent">Open Agent for machine work</a>
         {/if}
       </section>
@@ -170,15 +171,16 @@
   .banner.dead strong { color: var(--alert); font-weight: 500; }
   .banner.dead p { margin-top: 2px; color: var(--ink-mute); font-size: var(--f-small); }
   .banner.starting { width: fit-content; color: var(--ink-mute); font-size: var(--f-small); }
-  .empty-chat { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s4); padding-top: var(--s7); }
-  .empty-chat p { color: var(--ink); font-family: var(--display); font-size: 24px; font-weight: 400; }
+  .empty-chat { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); margin-top: var(--s3); padding: var(--s5); border: 1px solid var(--line-soft); border-radius: var(--island-radius); background: var(--panel); }
+  .empty-chat p { color: var(--ink); font-family: var(--display); font-size: var(--f-value); font-weight: 600; line-height: 1.15; }
   .suggestions { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .suggestions button {
     min-height: 28px;
     padding: var(--s1) var(--s3);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    color: var(--ink-mute);
+    color: var(--ink-dim);
+    background: var(--control);
     font-size: var(--f-small);
     transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
@@ -199,8 +201,8 @@
     padding: 0 var(--s3);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius);
-    background: var(--bone);
-    color: var(--ink-on-bone);
+    background: var(--accent);
+    color: var(--on-accent);
     font-size: var(--f-small);
     animation: jump-in var(--t-mid) var(--ease-out);
   }

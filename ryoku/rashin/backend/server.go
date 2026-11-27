@@ -123,6 +123,7 @@ func Serve(cfg Config) error {
 	})
 	mux.HandleFunc("POST /api/fix", handleFix)
 	mux.HandleFunc("GET /api/theme", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		th := ThemeNow()
 		wall := map[string]any{"available": false}
 		if path, kind, ok := CurrentWallpaper(); ok {
@@ -137,6 +138,7 @@ func Serve(cfg Config) error {
 		writeJSON(w, map[string]any{
 			"roles":        th.Roles,
 			"source":       th.Source,
+			"appearance":   th.Appearance,
 			"reduceMotion": th.ReduceMotion,
 			"wallpaper":    wall,
 		})

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Rashin
-GenericName=Machine console
-Comment=Chat, inspect the machine, and steer agents from one console
+Name=X-IA
+GenericName=AI workspace
+Comment=Chat, inspect the machine, and steer agents in the Style-X workspace
 Exec=rashin-app
 Terminal=false
 Icon=rashin-app

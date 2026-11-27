@@ -7,7 +7,7 @@
 {#if !machine.online}
   <div class="offline" role="status">
     <ThinkingOrb mode="connecting" size={20} />
-    <span>The Rashin daemon is not answering. Reconnecting; <code>systemctl --user status ryoku-rashin</code> says why.</span>
+    <span>X-IA lost its local connection and is reconnecting. Check <code>systemctl --user status ryoku-rashin</code> if this continues.</span>
   </div>
 {/if}
 
@@ -18,12 +18,14 @@
     bottom: var(--s5);
     transform: translateX(-50%);
     display: flex;
+    width: max-content;
+    max-width: calc(100% - 2 * var(--s4));
     align-items: center;
     gap: var(--s3);
     padding: var(--s2) var(--s4);
     border: 1px solid var(--line-strong);
     border-radius: var(--island-radius);
-    background: var(--paper-lift);
+    background: var(--panel);
     color: var(--ink-dim);
     font-size: var(--f-small);
     z-index: 30;

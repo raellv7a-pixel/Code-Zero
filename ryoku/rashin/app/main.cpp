@@ -24,6 +24,7 @@ constexpr const char *kBootPage = R"HTML(
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="dark">
+<title>X-IA</title>
 <style>
   html, body {
     width: 100%;
@@ -37,11 +38,22 @@ constexpr const char *kBootPage = R"HTML(
     place-items: center;
   }
   main {
+    min-width: 16rem;
+    padding: 30px;
+    border: 1px solid #34302c;
+    border-radius: 16px;
+    background: #0a0a0a;
     text-align: center;
   }
+  .family {
+    color: #b0a9a0;
+    font: 600 11px/1.2 system-ui, sans-serif;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+  }
   h1 {
-    margin: 0 0 12px;
-    font: 400 42px/1.1 Georgia, "Times New Roman", serif;
+    margin: 8px 0 12px;
+    font: 600 42px/1.1 system-ui, sans-serif;
   }
   p {
     margin: 0;
@@ -52,8 +64,9 @@ constexpr const char *kBootPage = R"HTML(
 </head>
 <body>
   <main>
-    <h1>Rashin</h1>
-    <p>waking the daemon</p>
+    <span class="family">Style-X / AI workspace</span>
+    <h1>X-IA</h1>
+    <p>Starting the local service…</p>
   </main>
 </body>
 </html>
@@ -429,7 +442,7 @@ void activate(GtkApplication *application, gpointer data) {
     webkit_web_view_set_background_color(state->web_view, &black);
 
     state->window = gtk_application_window_new(application);
-    gtk_window_set_title(GTK_WINDOW(state->window), "Rashin");
+    gtk_window_set_title(GTK_WINDOW(state->window), "X-IA");
     gtk_window_set_default_size(GTK_WINDOW(state->window), state->width, state->height);
     gtk_container_add(GTK_CONTAINER(state->window), GTK_WIDGET(state->web_view));
 
@@ -456,6 +469,7 @@ void activate(GtkApplication *application, gpointer data) {
 int main(int argc, char **argv) {
     AppState state;
     state.explicit_sync_override = disable_nvidia_explicit_sync();
+    g_set_application_name("X-IA");
     state.application = gtk_application_new(
         "dev.ryoku.rashin", G_APPLICATION_DEFAULT_FLAGS);
 

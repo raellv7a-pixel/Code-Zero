@@ -111,7 +111,7 @@ if [[ -n $reuse ]]; then
   old_packages=("$reuse/$package-"*.pkg.tar.zst)
   (( ${#old_packages[@]} == 1 )) || die "expected one $package package in $reuse"
   for asset in "${old_packages[0]}" "${old_packages[0]}.sig" "$reuse/code-zero.asc" \
-    "$reuse"/ryoku-shell-*.pkg.tar.zst "$reuse"/ryoku-shell-*.pkg.tar.zst.sig; do
+    "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes}-*.pkg.tar.zst "$reuse"/{ryoku-shell,ryoku-rashin,ryotunes}-*.pkg.tar.zst.sig; do
     [[ -f $asset ]] || die "missing artifact: $asset"
     cp -- "$asset" "$scratch/assets/"
   done
@@ -169,11 +169,56 @@ awk -F ' = ' -v name="$package" -v version="$version" -v arch="$package_arch" '
     END { exit (bad || names != 1 || versions != 1 || arches != 1) }
 ' "$scratch/pkginfo" || die 'package metadata does not match the release filename'
 
+# A release may add independently upgradable apps without rebuilding the shell
+# prerequisite. The plan is read from the selected commit, never the worktree.
+app_plan=$(git -C "$root" show "$revision:release/repo/style-x-pilot/$version.apps.tsv" 2>/dev/null || true)
+app_assets=()
+app_packages='{}'
+while read -r app app_version extra; do
+  [[ -n $app ]] || continue
+  case $app in
+    ryoku-rashin) recipe=release/packages/ryoku-rashin ;;
+    ryotunes) recipe=release/repo/style-x-music ;;
+    *) die "unsupported Style-X app: $app" ;;
+  esac
+  [[ $package_arch == x86_64 && -z $extra && $app_version =~ ^1:([0-9]+(\.[0-9]+)+(\.[A-Za-z0-9]+)*)-[0-9]+$ ]] ||
+    die "invalid version or architecture for $app"
+  app_pkgver=${BASH_REMATCH[1]}
+  jq -e --arg app "$app" 'has($app) | not' <<< "$app_packages" >/dev/null || die "duplicate app: $app"
+  app_name=$app-${app_version#*:}-$package_arch.pkg.tar.zst
+  app_pkg=$scratch/assets/$app_name
+  if [[ -z $reuse ]]; then
+    (
+      umask 022
+      cd -- "$worktree/$recipe" || exit 1
+      export RYOKU_PKGVER="$app_pkgver" BUILDDIR="$scratch/build" PKGDEST="$scratch/assets" SRCDEST="$srcdest"
+      for source in "$root/local/ryotunes-1.2.7-1-x86_64.pkg.tar.zst" "$root/local/ryotunes-1.2.7.tar.gz"; do
+        if [[ $app == ryotunes && -f $source && ! -e "$srcdest/${source##*/}" ]]; then cp -- "$source" "$srcdest/"; fi
+      done
+      makepkg --nosign --nodeps
+    ) || die "makepkg did not build $app from the selected revision"
+    mv -- "$scratch/assets/$app-$app_version-$package_arch.pkg.tar.zst" "$app_pkg" ||
+      die "could not normalize $app archive name"
+  fi
+  bsdtar -xOf "$app_pkg" .PKGINFO > "$scratch/app-pkginfo" || die "cannot extract $app .PKGINFO"
+  awk -F ' = ' -v name="$app" -v version="$app_version" -v arch="$package_arch" '
+    $1 == "pkgname" { names++; if ($2 != name) bad = 1 }
+    $1 == "pkgver"  { versions++; if ($2 != version) bad = 1 }
+    $1 == "arch"    { arches++; if ($2 != arch) bad = 1 }
+    END { exit (bad || names != 1 || versions != 1 || arches != 1) }
+  ' "$scratch/app-pkginfo" || die "$app package metadata does not match the release"
+  app_hash=$(sha256sum < "$app_pkg")
+  app_packages=$(jq -c --arg app "$app" --arg name "$app_name" --arg version "$app_version" \
+    --arg sha256 "${app_hash%% *}" --argjson size "$(stat -c '%s' -- "$app_pkg")" \
+    '. + {($app):{$name,$version,$sha256,$size}}' <<< "$app_packages")
+  app_assets+=("$app_pkg" "$app_pkg.sig")
+done <<< "$app_plan"
+
 shell_min=$(awk -F ' = ' '$1 == "depend" && sub(/^ryoku-shell>=/, "", $2) { print $2 }' "$scratch/pkginfo")
 shell_assets=()
 companion=null
 shell_pkgs=("$scratch/assets"/ryoku-shell-*.pkg.tar.zst)
-if [[ -n $shell_min ]]; then
+if [[ -n $shell_min && -z $app_plan ]]; then
   [[ $package_arch == x86_64 && $shell_min =~ ^1:([A-Za-z0-9.]+)-([0-9]+)$ ]] ||
     die 'invalid ryoku-shell companion version or architecture'
   shell_pkgver=${BASH_REMATCH[1]}
@@ -215,9 +260,11 @@ pkg_hash=$(sha256sum < "$pkg")
 pkg_size=$(stat -c '%s' -- "$pkg")
 jq -cnS --arg package "$package" --arg version "$version" --arg tag "$tag" \
   --arg revision "$revision" --rawfile notes "$scratch/notes" --arg arch "$package_arch" \
-  --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" --argjson companion "$companion" \
+  --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" \
+  --argjson companion "$companion" --argjson apps "$app_packages" \
   '{schema:1, $package, $version, $tag, $revision, $notes, assets:{($arch):{$name, $sha256, $size}}}
-    | if $companion == null then . else . + {companion:{($arch):$companion}} end' \
+    | if $companion == null then . else . + {companion:{($arch):$companion}} end
+    | if $apps == {} then . else . + {apps:{($arch):$apps}} end' \
   > "$scratch/manifest.json"
 manifest=$scratch/assets/code-zero.asc
 if [[ -z $reuse ]]; then
@@ -225,6 +272,9 @@ if [[ -z $reuse ]]; then
   if (( ${#shell_assets[@]} )); then
     "${gpg_sign[@]}" --output "$shell_pkg.sig" --detach-sign "$shell_pkg" || die 'could not sign companion'
   fi
+  for ((i=0; i<${#app_assets[@]}; i+=2)); do
+    "${gpg_sign[@]}" --output "${app_assets[i+1]}" --detach-sign "${app_assets[i]}" || die 'could not sign app'
+  done
   "${gpg_sign[@]}" --output "$manifest" --clearsign "$scratch/manifest.json" || die 'could not sign manifest'
 fi
 
@@ -242,13 +292,16 @@ verify_signature package --verify "$pkg.sig" "$pkg"
 if (( ${#shell_assets[@]} )); then
   verify_signature companion --verify "$shell_pkg.sig" "$shell_pkg"
 fi
+for ((i=0; i<${#app_assets[@]}; i+=2)); do
+  verify_signature app --verify "${app_assets[i+1]}" "${app_assets[i]}"
+done
 IFS= read -r manifest_header < "$manifest" &&
   [[ $manifest_header == '-----BEGIN PGP SIGNED MESSAGE-----' ]] &&
   [[ $(tail -n 1 -- "$manifest") == '-----END PGP SIGNATURE-----' ]] ||
   die 'code-zero.asc is not a clear-signed message'
 verify_signature manifest --output "$scratch/manifest.verified" --decrypt "$manifest"
 cmp -s -- "$scratch/manifest.json" "$scratch/manifest.verified" || die 'signed manifest does not match the selected commit, notes and package'
-assets=("$manifest" "$pkg" "$pkg.sig" "${shell_assets[@]}")
+assets=("$manifest" "$pkg" "$pkg.sig" "${shell_assets[@]}" "${app_assets[@]}")
 asset_names=("${assets[@]##*/}")
 if [[ -z $reuse ]]; then
   out=${XDG_STATE_HOME:-$HOME/.local/state}/code-zero/style-x-releases

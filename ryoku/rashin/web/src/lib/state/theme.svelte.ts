@@ -1,19 +1,42 @@
-// The console wears the desktop's palette. /api/theme resolves the Material
-// roles through the same chain Tokens.qml uses (named scheme, then the
-// wallpaper, then the signature default); this maps them onto app.css's
-// tokens and repaints when the wallpaper or scheme changes.
+// /api/theme resolves the active shell appearance, or the Ryoku fallback.
+// All tokens live on the document so portalled controls see the same theme.
 
 import { api } from "$lib/api/client";
 
-const ROLE_VARS: Record<string, string> = {
+const ROLE_VARS = {
+  background: "--backdrop",
+  onBackground: "--on-backdrop",
   surface: "--paper",
   surfaceContainerLow: "--paper-lift",
+  surfaceContainer: "--panel",
+  surfaceContainerHigh: "--control",
   onSurface: "--ink",
   onSurfaceVariant: "--ink-dim",
+  outline: "--theme-outline",
+  outlineVariant: "--theme-outline-variant",
   inverseSurface: "--bone",
   inverseOnSurface: "--ink-on-bone",
   primary: "--sun",
-};
+  onPrimary: "--on-sun",
+  secondary: "--secondary",
+  onSecondary: "--on-secondary",
+  tertiary: "--tertiary",
+  onTertiary: "--on-tertiary",
+  error: "--alert",
+  onError: "--on-alert",
+} as const;
+
+interface Appearance {
+  preset: string;
+  fontUi: string;
+  fontDisplay: string;
+  fontMono: string;
+  radiusControl: number;
+  radiusPanel: number;
+  spacing: number;
+  motionMs: number;
+  scale: number;
+}
 
 export interface Wallpaper {
   available: boolean;
@@ -23,71 +46,109 @@ export interface Wallpaper {
 
 interface ThemeAnswer {
   roles?: Record<string, string>;
+  appearance?: Appearance | null;
   reduceMotion?: boolean;
   wallpaper?: Partial<Wallpaper>;
 }
 
 const HEX = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
 
-/** A surface brighter than mid-grey is a light scheme, and native controls follow it. */
-export function isLight(hex: string | undefined): boolean {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "");
-  if (!m) return false;
-  const [r, g, b] = m.slice(1).map((h) => parseInt(h, 16) / 255) as [number, number, number];
-  return 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
+function isLight(hex: string | undefined): boolean {
+  if (!hex || !HEX.test(hex)) return false;
+  const rgb = parseInt(hex.slice(1, 7), 16);
+  return 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255) > 127.5;
 }
 
-export function applyRoles(roles: Record<string, string> | undefined, style: CSSStyleDeclaration): void {
+function setToken(style: CSSStyleDeclaration, token: string, value: string | undefined): void {
+  if (value === undefined) style.removeProperty(token);
+  else style.setProperty(token, value);
+}
+
+function applyTheme(root: HTMLElement, roles: ThemeAnswer["roles"], appearance: ThemeAnswer["appearance"]): void {
+  const { style } = root;
   for (const [role, cssVar] of Object.entries(ROLE_VARS)) {
     const v = roles?.[role];
-    if (typeof v === "string" && HEX.test(v)) style.setProperty(cssVar, v);
+    setToken(style, cssVar, typeof v === "string" && HEX.test(v) ? v : undefined);
   }
-  style.setProperty("color-scheme", isLight(roles?.surface) ? "light" : "dark");
+  style.colorScheme = isLight(roles?.background ?? roles?.surface) ? "light" : "dark";
+
+  for (const [name, value] of [
+    ["--theme-font-ui", appearance?.fontUi],
+    ["--theme-font-display", appearance?.fontDisplay],
+    ["--theme-font-mono", appearance?.fontMono],
+  ] as const) {
+    const family = value?.trim();
+    setToken(style, name, family ? `"${CSS.escape(family)}"` : undefined);
+  }
+  for (const [name, value, min, max, unit] of [
+    ["--radius", appearance?.radiusControl, 0, 128, "px"],
+    ["--island-radius", appearance?.radiusPanel, 0, 128, "px"],
+    ["--density", appearance?.spacing, 0.5, 2, ""],
+    ["--scale", appearance?.scale, 0.5, 2, ""],
+    ["--t-mid", appearance?.motionMs, 0, 2000, "ms"],
+  ] as const) {
+    setToken(style, name, typeof value === "number" && Number.isFinite(value)
+      ? `${Math.min(max, Math.max(min, value))}${unit}`
+      : undefined);
+  }
+  if (appearance?.preset) root.dataset.stylePreset = appearance.preset;
+  else delete root.dataset.stylePreset;
+  root.classList.toggle("style-x", !!appearance);
 }
 
-export class ThemeStore {
+class ThemeStore {
   light = $state(false);
   reduceMotion = $state(false);
   wallpaper = $state<Wallpaper | null>(null);
-  /** bumps when the roles change, so canvases repaint their ink */
-  rev = $state(0);
-  private lastRoles = "";
+  private lastTheme = "";
   private timer: number | null = null;
+  private request: AbortController | null = null;
 
-  async refresh(): Promise<void> {
-    let t: ThemeAnswer;
+  private refreshVisible = (): void => {
+    if (!document.hidden) void this.refresh();
+  };
+
+  private async refresh(): Promise<void> {
+    if (this.request) return;
+    const request = new AbortController();
+    this.request = request;
     try {
-      t = (await api.theme()) as ThemeAnswer;
+      const t = (await api.theme(request.signal)) as ThemeAnswer;
+      if (request.signal.aborted) return;
+      const root = document.documentElement;
+      const signature = JSON.stringify([t.roles, t.appearance]);
+      if (signature !== this.lastTheme) {
+        applyTheme(root, t.roles, t.appearance);
+        this.light = isLight(t.roles?.surface);
+        this.lastTheme = signature;
+      }
+      this.reduceMotion = t.reduceMotion === true;
+      root.classList.toggle("reduce-motion", this.reduceMotion);
+      const w = t.wallpaper;
+      const next: Wallpaper | null = w?.available ? { available: true, kind: w.kind ?? "image", rev: w.rev ?? "" } : null;
+      if (next?.kind !== this.wallpaper?.kind || next?.rev !== this.wallpaper?.rev) this.wallpaper = next;
     } catch {
-      return;
+      // Keep the last applied appearance while the local daemon reconnects.
+    } finally {
+      if (this.request === request) this.request = null;
     }
-    const roles = JSON.stringify(t.roles ?? {});
-    if (roles !== this.lastRoles) {
-      this.lastRoles = roles;
-      applyRoles(t.roles, document.documentElement.style);
-      this.light = isLight(t.roles?.surface);
-      this.rev++;
-    }
-    this.reduceMotion = !!t.reduceMotion;
-    document.documentElement.classList.toggle("reduce-motion", this.reduceMotion);
-    const w = t.wallpaper;
-    const next: Wallpaper | null = w?.available ? { available: true, kind: w.kind ?? "image", rev: w.rev ?? "" } : null;
-    if (JSON.stringify(next) !== JSON.stringify(this.wallpaper)) this.wallpaper = next;
   }
 
   start(): void {
-    void this.refresh();
-    this.timer = window.setInterval(() => {
-      if (!document.hidden) void this.refresh();
-    }, 15000);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) void this.refresh();
-    });
+    if (this.timer !== null) return;
+    this.refreshVisible();
+    this.timer = window.setInterval(this.refreshVisible, 2000);
+    document.addEventListener("visibilitychange", this.refreshVisible);
+    window.addEventListener("focus", this.refreshVisible);
   }
 
   stop(): void {
-    clearInterval(this.timer ?? undefined);
+    if (this.timer !== null) window.clearInterval(this.timer);
     this.timer = null;
+    this.request?.abort();
+    this.request = null;
+    document.removeEventListener("visibilitychange", this.refreshVisible);
+    window.removeEventListener("focus", this.refreshVisible);
   }
 }
 

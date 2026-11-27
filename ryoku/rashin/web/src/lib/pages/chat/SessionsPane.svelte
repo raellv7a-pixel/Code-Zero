@@ -68,24 +68,25 @@
     flex-direction: column;
     gap: var(--s4);
     width: var(--rail-w);
-    min-width: var(--rail-w);
+    flex: none;
     min-height: 0;
     padding: var(--s4);
-    border-right: 1px solid var(--line-soft);
-    background: var(--paper);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--island-radius);
+    background: var(--panel);
   }
   .pane-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 28px; }
   .pane-head > div { display: flex; align-items: center; gap: var(--s2); }
   .shortcut { opacity: 0.72; }
-  .session-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2); }
+  .session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
   .terminal-error { color: var(--alert); font-size: var(--f-small); line-height: 1.4; }
   .session-list { flex: 1; min-height: 0; overflow: auto; margin: 0 calc(-1 * var(--s2)); padding: 0 var(--s2); }
   .session { min-height: 52px; align-items: flex-start; }
   .session-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
   .session-title { overflow: hidden; color: inherit; font-size: var(--f-small); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .session-cwd { overflow: hidden; color: var(--ink-faint); font-family: var(--mono); font-size: var(--f-tiny); text-overflow: ellipsis; white-space: nowrap; }
-  .session.on .session-cwd { color: color-mix(in srgb, var(--ink-on-bone) 62%, transparent); }
+  .session.on .session-cwd { color: inherit; }
   time { flex: none; padding-top: 2px; color: var(--ink-faint); font-family: var(--mono); font-size: var(--f-tiny); }
-  .session.on time { color: color-mix(in srgb, var(--ink-on-bone) 62%, transparent); }
+  .session.on time { color: inherit; }
   :global(.sessions .empty) { padding: var(--s5) var(--s3); }
 </style>

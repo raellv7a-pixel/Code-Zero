@@ -71,7 +71,7 @@
     transform: translate(-50%, -50%);
     border: 1px solid var(--line-strong);
     border-radius: var(--island-radius);
-    background: var(--paper-lift);
+    background: var(--panel);
     box-shadow: 0 24px 64px color-mix(in srgb, var(--paper) 70%, transparent);
     animation: dlg-in var(--t-mid) var(--ease-out);
   }
@@ -84,7 +84,7 @@
     gap: var(--s4);
     padding: var(--s5) var(--s5) var(--s3);
   }
-  :global(.dlg-title) { font-family: var(--display); font-size: 22px; font-weight: 400; color: var(--ink); line-height: 1.2; }
+  :global(.dlg-title) { font-family: var(--display); font-size: var(--f-value); font-weight: 600; color: var(--ink); line-height: 1.2; }
   :global(.dlg-desc) { margin-top: var(--s1); color: var(--ink-mute); font-size: var(--f-small); }
   .dlg-body { padding: 0 var(--s5) var(--s5); overflow: auto; }
   .dlg-foot { display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5) var(--s5); border-top: 1px solid var(--line-soft); }

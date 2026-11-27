@@ -85,7 +85,7 @@
       report = await api.hermesMemory() as unknown as MemoryReport;
       selected = null;
     } catch {
-      error = "The memory report is out of reach. Start the Rashin daemon, then refresh.";
+      error = "The memory report is out of reach. Start the X-IA service, then refresh.";
     } finally {
       loading = false;
       refreshing = false;

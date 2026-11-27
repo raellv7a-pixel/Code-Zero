@@ -95,7 +95,9 @@
     width: var(--rail-w);
     min-width: 0;
     padding: var(--s5) var(--s4);
-    border-right: 1px solid var(--line-soft);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--island-radius);
+    background: var(--panel);
     overflow: auto;
   }
   .rail-mark {
@@ -114,19 +116,19 @@
     grid-template-areas: "name gloss" "badge badge";
     gap: 0 var(--s2);
     align-items: baseline;
-    min-height: 48px;
+    min-height: var(--row-h);
     padding: var(--s2) var(--s3);
     border-radius: var(--radius);
     color: var(--ink-mute);
     transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
   .rail-link:hover { background: var(--tint5); color: var(--ink); }
-  .rail-link.on { background: var(--bone); color: var(--ink-on-bone); }
+  .rail-link.on { background: var(--accent); color: var(--on-accent); }
   .rail-name { grid-area: name; font-size: var(--f-row); font-weight: 500; }
   .rail-gloss { grid-area: gloss; font-family: var(--jp); font-size: var(--f-micro); color: var(--ink-faint); }
   .rail-badge { grid-area: badge; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--f-tiny); letter-spacing: var(--track-label); color: var(--ink-faint); }
   .rail-link.on .rail-gloss,
-  .rail-link.on .rail-badge { color: color-mix(in srgb, var(--ink-on-bone) 62%, transparent); }
+  .rail-link.on .rail-badge { color: inherit; }
 
   @media (max-width: 900px) {
     .rail { width: 190px; padding-inline: var(--s3); }
@@ -136,8 +138,6 @@
     .rail {
       width: 100%;
       padding: var(--s2) var(--s4);
-      border-right: 0;
-      border-bottom: 1px solid var(--line-soft);
       overflow-x: auto;
     }
     .rail-mark { display: none; }

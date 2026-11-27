@@ -18,7 +18,7 @@
 
 <div class="intro">
   <strong>Read-only guidance</strong>
-  <p>Rashin never executes a tip. Copy a command to inspect it yourself, or open an agent that reads the evidence and asks before it changes anything.</p>
+  <p>X-IA never executes a tip. Copy a command to inspect it yourself, or open an agent that reads the evidence and asks before it changes anything.</p>
 </div>
 
 {#if tips.length}

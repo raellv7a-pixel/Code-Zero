@@ -67,6 +67,8 @@
   .console {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--s3);
+    padding: var(--s3) var(--s4) var(--s4);
     height: 100%;
     container-type: inline-size;
   }

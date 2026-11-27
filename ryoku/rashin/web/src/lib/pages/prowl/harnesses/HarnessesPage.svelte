@@ -61,7 +61,7 @@
       chatAgents = chatResult.value as unknown as ChatAgentInfo[];
       chatError = "";
     } else {
-      chatError = "Rashin did not return its chat harnesses. Check the daemon, then retry.";
+      chatError = "X-IA did not return its chat harnesses. Check the local service, then retry.";
     }
 
     const primaryFailure = ledgerResult.status === "rejected" ? ledgerResult.reason
@@ -69,8 +69,8 @@
       : null;
     if (primaryFailure) {
       error = primaryFailure instanceof Error
-        ? `${primaryFailure.message} Check the Rashin and Prowl services, then retry.`
-        : "Harness setup could not be read. Check the Rashin and Prowl services, then retry.";
+        ? `${primaryFailure.message} Check the X-IA and Prowl services, then retry.`
+        : "Harness setup could not be read. Check the X-IA and Prowl services, then retry.";
     }
     loading = false;
   }
@@ -184,7 +184,7 @@
 
 <Page title="Harnesses" gloss="接続" lead="Prowl plugs models, code intelligence and skills into local harnesses. It never overrides a model you explicitly pick.">
   {#if loading}
-    <Empty title="Inspecting coding harnesses" body="Rashin is matching installed agents with Prowl's routing and skills ledger." />
+    <Empty title="Inspecting coding harnesses" body="X-IA is matching installed agents with Prowl's routing and skills ledger." />
   {:else if error && harnesses.length === 0}
     <Empty title="Harness setup is unavailable" body={error}>
       {#snippet action()}<Button variant="plate" onclick={() => void load()}>Retry</Button>{/snippet}

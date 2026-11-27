@@ -7,6 +7,7 @@
   import { BorderBeam, type BorderBeamProps } from "border-beam";
   import { mountIsland, type Island } from "./island";
   import { createElement } from "react";
+  import { theme } from "$lib/state/theme.svelte";
 
   interface Props {
     active?: boolean;
@@ -18,7 +19,7 @@
     light?: boolean;
   }
 
-  let { active = true, size = "md", colorVariant = "mono", strength = 0.9, radius, duration, light = false }: Props = $props();
+  let { active = true, size = "md", colorVariant = "mono", strength = 0.9, radius, duration, light }: Props = $props();
 
   let host: HTMLDivElement | undefined = $state();
   let island: Island<BorderBeamProps> | null = null;
@@ -34,13 +35,14 @@
 
   $effect(() => {
     if (!island) return;
-    const r = radius ?? (parseFloat(getComputedStyle(host!.parentElement ?? host!).borderRadius) || 6);
+    const computedRadius = parseFloat(getComputedStyle(host!.parentElement ?? host!).getPropertyValue("--island-radius"));
+    const r = radius ?? (Number.isFinite(computedRadius) ? computedRadius : 6);
     island.render({
-      active,
+      active: active && !theme.reduceMotion,
       size,
       colorVariant,
       strength,
-      theme: light ? "light" : "dark",
+      theme: (light ?? theme.light) ? "light" : "dark",
       borderRadius: r,
       duration,
       style: { position: "absolute", inset: 0, borderRadius: r },

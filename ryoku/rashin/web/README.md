@@ -1,7 +1,7 @@
 # ryoku/rashin/web
 
-The Rashin console: one Svelte app that is both the companion window
-(`rashin-app`, a WebKitGTK window pointed at it) and the loopback dashboard
+X-IA is one Svelte app served both in the native companion window
+(`rashin-app`, a WebKitGTK host) and as a loopback dashboard
 (`http://127.0.0.1:3600`). It is built here and the build output is committed
 under `../backend/web/dist`, which `ryoku-rashin` embeds; `go build` alone
 ships it and no node runs on an installed box.
@@ -30,13 +30,13 @@ ships it and no node runs on an installed box.
 
 |Path|Owns|
 |---|---|
-|`src/app.css`|Tokens from `docs/ui-ux.md` (paper, ink ramp, bone, type roles, spacing, motion), fonts, resets, the `.t-*` text roles.|
+|`src/app.css`|Style-X palette and appearance tokens with Ryoku defaults, font fallbacks, resets, and `.t-*` text roles.|
 |`src/lib/ui/kit.css`|Shared markup idioms: `table.data`, `.prose`, `.plates`/`.plate`, `.grid`, `.kpi`, `.bar`.|
 |`src/lib/ui/`|The primitives kit on bits-ui: `Button`, `IconButton`, `Tooltip`, `Seg`, `Switch`, `Select`, `Dialog`, `Popover`, `Tabs`, `Fold`, `Chip`, `Card`, `Field`, `Empty`, `Lamp`, `Kbd`, `Icon` (+ `icons.ts`).|
 |`src/lib/fx/`|The Libraries.dev wrappers.|
 |`src/lib/app/`|The frame: `TopBar` (brand, sheets, combined lane presence), `Page`, `Offline`, and `router.svelte.ts` (hash routes and sheet order).|
 |`src/lib/api/`|`client.ts` owns Rashin daemon routes, `prowl.ts` is the only client for proxied Prowl gateway routes, and `socket.ts` owns reconnecting JSON WebSockets.|
-|`src/lib/state/`|`theme.svelte.ts` (wears the wallpaper palette), `machine.svelte.ts` (status + vitals stream).|
+|`src/lib/state/`|`theme.svelte.ts` (live shell palette and appearance), `machine.svelte.ts` (status + vitals stream).|
 |`src/lib/chat/`|`protocol.ts` (wire shapes), `store.svelte.ts` (the separate Agent and Chat lane connections).|
 |`src/lib/content/`|`markdown.ts` (escape-first renderer, tested) and `Markdown.svelte`.|
 |`src/lib/pages/chat/ChatWorkspace.svelte`|The shared sessions, transcript, approval, composer and inspector workspace used by Agent and Chat.|
@@ -62,10 +62,9 @@ ships it and no node runs on an installed box.
 
 ## Rules a sheet follows
 
-- Reads `docs/ui-ux.md` first. Bone on black, emphasis by inversion (a bone
-  plate, never a colour), hairlines not shadows, one spacing scale, a hair of
-  rounding, Latin named and kanji sealed. Colour only where it is data; the
-  red is the seal and the alert.
+- Draws with semantic roles, thin borders, and the current shell's typography,
+  density and radii. Use paired foregrounds for filled controls and never
+  assume the active scheme is dark.
 - Uses the kit. A control that is not in `src/lib/ui/` is added there once,
   not styled ad hoc in a sheet. Shared files (`app.css`, `kit.css`, the kit,
   the stores, the router) change through the integrator, not from a sheet.
@@ -76,7 +75,7 @@ ships it and no node runs on an installed box.
   The Prowl proxy requires `X-Rashin-Client: console` on every request.
 - Motion answers an action: a reveal, a fold, a confirm. Nothing loops at
   rest except what reports live state (an orb while working, a lamp while
-  busy). `prefers-reduced-motion` is honoured by the tokens already.
+  busy). The shell's motion setting and `prefers-reduced-motion` are honoured.
 - Content anchors to the top and takes the width it is given; only prose
   keeps a measure (`--measure`). Empty is an invitation, errors say what to
   do, copy is sentence case and plain.
@@ -91,10 +90,18 @@ pnpm test         # vitest
 pnpm build        # writes ../backend/web/dist (commit it)
 ```
 
-A change reaches a running daemon only after `pnpm build`, a Go rebuild and
-a restart: the dist is `go:embed`-ed. The preview lane in
-`skill://verify-rashin-dashboard-changes` keeps the user's live daemon on
-3600 untouched.
+The dev server provides the same UI as the GTK window at
+`http://127.0.0.1:5173/#/agent`; its API and WebSockets are proxied to
+`RASHIN_DEV_TARGET`. Use the preview daemon, not the live daemon on port 3600,
+when checking interactions. To verify appearance, run the preview daemon with
+its own `XDG_RUNTIME_DIR`. Replace its `code-zero-style-x-theme.json` v1
+snapshot while the page is open; it should update without reload within two
+seconds, also immediately on refocus. Remove the snapshot to check the Ryoku
+fallback.
+
+The native app and loopback dashboard served by the daemon change only after
+`pnpm build`, a Go rebuild, and restarting the preview daemon: the dist is
+`go:embed`-ed.
 
 ## Gates
 

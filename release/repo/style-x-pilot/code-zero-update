@@ -14,6 +14,9 @@ import tempfile
 
 ORIGIN = "https://github.com/raellv7a-pixel/Code-Zero/releases"
 PACKAGE = "ryoku-style-x-pilot"
+APPS = {"ryoku-rashin": "X-IA", "ryotunes": "X-Music"}
+APP_VERSION = re.compile(r"1:[0-9]+(?:\.[0-9]+)+(?:\.[A-Za-z0-9]+)*-[0-9]+\Z")
+PACKAGE_NAMES = {PACKAGE, *APPS}
 KEYRING = "/usr/share/code-zero/release.gpg"
 SIGNER = "E8837C21F19B66BCBE2101CB4953581BDC44A140"
 ARCHES = {"x86_64", "aarch64"}
@@ -84,6 +87,19 @@ def read_release(directory, signed_path):
                 or not matches(DIGEST, asset.get("sha256")) \
                 or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
             raise UpdateError("Pacote da release inválido.")
+    apps = manifest.get("apps", {})
+    if not isinstance(apps, dict) or apps.keys() - assets.keys():
+        raise UpdateError("Lista de aplicativos da release inválida.")
+    for arch, entries in apps.items():
+        if not isinstance(entries, dict) or not entries or entries.keys() - APPS.keys():
+            raise UpdateError("Lista de aplicativos da release inválida.")
+        for package, asset in entries.items():
+            app_version = asset.get("version") if isinstance(asset, dict) else None
+            if not matches(APP_VERSION, app_version) \
+                    or asset.get("name") != f"{package}-{app_version.split(':', 1)[1]}-{arch}.pkg.tar.zst" \
+                    or not matches(DIGEST, asset.get("sha256")) \
+                    or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
+                raise UpdateError("Pacote de aplicativo inválido.")
     return manifest
 
 
@@ -92,25 +108,46 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def installed_version():
-    return run("/usr/bin/pacman", "-Q", PACKAGE).decode().split()[1]
+def installed_versions():
+    versions = dict(line.split(maxsplit=1) for line in run("/usr/bin/pacman", "-Q").decode().splitlines())
+    return {key: versions[key] for key in PACKAGE_NAMES & versions.keys()}
 
 
 def newer(version, installed):
     return int(run("/usr/bin/vercmp", version, installed)) > 0
 
 
+def pending_packages(release, arch, installed):
+    base = release["assets"].get(arch)
+    version = release["version"]
+    current = installed.get(PACKAGE)
+    if not current:
+        raise UpdateError("O pacote Style-X não está instalado.")
+    if base is None or newer(current, version):
+        return {}
+    pending = {}
+    if newer(version, current):
+        pending[PACKAGE] = dict(base, version=version)
+    for package, asset in release.get("apps", {}).get(arch, {}).items():
+        if package in installed and newer(asset["version"], installed[package]):
+            pending[package] = asset
+    return pending
+
+
 def check(directory):
-    installed = installed_version()
+    installed = installed_versions()
     signed = directory / "code-zero.asc"
     fetch(f"{ORIGIN}/latest/download/{signed.name}", signed, 64 * 1024)
     release = read_release(directory, signed)
     version = release["version"]
-    state = "current"
-    if newer(version, installed):
-        state = "available" if os.uname().machine in release["assets"] else "unsupported"
-    print(json.dumps({"state": state, "installed": installed, "version": version,
-                      "tag": release["tag"], "notes": release["notes"], "digest": sha256(signed)}))
+    arch = os.uname().machine
+    pending = pending_packages(release, arch, installed)
+    state = "available" if pending else "current"
+    if newer(version, installed[PACKAGE]) and arch not in release["assets"]:
+        state = "unsupported"
+    print(json.dumps({"state": state, "installed": installed[PACKAGE], "version": version,
+                      "tag": release["tag"], "notes": release["notes"], "digest": sha256(signed),
+                      "pilotPending": PACKAGE in pending, "apps": [APPS[p] for p in pending if p in APPS]}))
 
 
 def install(directory, tag, digest):
@@ -122,34 +159,37 @@ def install(directory, tag, digest):
     release = read_release(directory, signed)
     if release["tag"] != tag:
         raise UpdateError("A versão publicada não corresponde à selecionada.")
-    asset = release["assets"].get(os.uname().machine)
-    if asset is None:
+    arch = os.uname().machine
+    if arch not in release["assets"]:
         raise UpdateError("A release não oferece pacote para esta arquitetura.")
     with open("/run/code-zero-update.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise UpdateError("Já existe uma instalação do Style-X em andamento.") from exc
-        if not newer(release["version"], installed_version()):
-            raise UpdateError("A versão selecionada já foi instalada ou é mais antiga.")
-        package = directory / asset["name"]
-        signature = package.with_name(f"{package.name}.sig")
-        fetch(f"{base}/{package.name}", package, asset["size"])
-        fetch(f"{base}/{signature.name}", signature, 16 * 1024)
-        if package.stat().st_size != asset["size"] or sha256(package) != asset["sha256"]:
-            raise UpdateError("O pacote baixado não corresponde ao manifesto assinado.")
-        verify(directory, signature, package=package)
+        pending = pending_packages(release, arch, installed_versions())
+        if not pending:
+            raise UpdateError("Os pacotes selecionados já foram instalados ou são mais antigos.")
         config = directory / "pacman.conf"
         config.write_text(PACMAN_CONFIG)
-        expected = f'{PACKAGE} {release["version"]}'
-        if run("/usr/bin/pacman", "--config", str(config), "-Qp", str(package)).decode().strip() != expected:
-            raise UpdateError("O nome ou a versão interna do pacote é diferente da release.")
-        # No repositories in this configuration: never synchronize or pull dependencies.
-        update = subprocess.run(("/usr/bin/pacman", "--config", str(config), "-U",
-                                 "--noconfirm", "--", str(package)), stdin=subprocess.DEVNULL,
-                                env=INSTALL_ENV)
-        if update.returncode or installed_version() != release["version"]:
-            raise UpdateError("O Pacman não confirmou a instalação da versão selecionada.")
+        archives = []
+        for name, asset in pending.items():
+            package = directory / asset["name"]
+            signature = package.with_name(f"{package.name}.sig")
+            fetch(f"{base}/{package.name}", package, asset["size"])
+            fetch(f"{base}/{signature.name}", signature, 16 * 1024)
+            if package.stat().st_size != asset["size"] or sha256(package) != asset["sha256"]:
+                raise UpdateError(f"{name}: o pacote baixado não corresponde ao manifesto assinado.")
+            verify(directory, signature, package=package)
+            expected = f'{name} {asset["version"]}'
+            if run("/usr/bin/pacman", "--config", str(config), "-Qp", str(package)).decode().strip() != expected:
+                raise UpdateError(f"{name}: nome ou versão interna diferente da release.")
+            archives.append(str(package))
+        # One signed local transaction; no configured repositories or network dependencies.
+        run("/usr/bin/pacman", "--config", str(config), "-U", "--noconfirm", "--", *archives)
+        installed = installed_versions()
+        if any(installed.get(name) != asset["version"] for name, asset in pending.items()):
+            raise UpdateError("O Pacman não confirmou a instalação dos pacotes selecionados.")
 
 
 def main(args):

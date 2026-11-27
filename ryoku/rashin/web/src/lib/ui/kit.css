@@ -79,8 +79,8 @@ table.data tbody tr:hover { background: var(--tint5); }
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .plates > .plate:hover { background: var(--tint5); color: var(--ink); }
-.plates > .plate.on { background: var(--bone); color: var(--ink-on-bone); }
-.plates > .plate.on .t-small, .plates > .plate.on .t-label, .plates > .plate.on .t-tiny { color: color-mix(in srgb, var(--ink-on-bone) 65%, transparent); }
+.plates > .plate.on { background: var(--secondary); color: var(--on-secondary); }
+.plates > .plate.on .t-small, .plates > .plate.on .t-label, .plates > .plate.on .t-tiny { color: inherit; }
 
 /* Card grids: as many columns as the measure holds, capped per card. */
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--s4); align-content: start; }

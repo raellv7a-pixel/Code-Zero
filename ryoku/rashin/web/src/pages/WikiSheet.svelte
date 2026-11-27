@@ -62,7 +62,7 @@
       if (files.some((file) => file.path === routePath)) await openDocument(routePath);
       else if (files.length) missing = routePath;
     } catch {
-      error = "The wiki is out of reach. Start the Rashin daemon, then try again.";
+      error = "The wiki is out of reach. Start the X-IA service, then try again.";
     } finally {
       loading = false;
     }

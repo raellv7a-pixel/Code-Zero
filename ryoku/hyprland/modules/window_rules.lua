@@ -131,7 +131,7 @@ hl.window_rule({
 
 hl.window_rule({
     name   = "float-rashin-app",
-    match  = { title = "^(Rashin)$" },
+    match  = { title = "^(X-IA|Rashin)$" },
     float  = true,
     size   = fit(1280, 820),
     center = true,
@@ -269,11 +269,8 @@ hl.window_rule({
     immediate    = true,
 })
 
--- Ryotunes, the music app ([ryoku] package, ryoku-dev/ryotunes). Float it like
--- the other music players (Spotify above); the app sizes and centres its own
--- floating window. The Tauri app maps with class "ryotunes"; the native
--- Quickshell client (ryotunes-qml) maps with Quickshell's class and the title
--- "Ryotunes" (its mini player is "Ryotunes Mini", which stays tiled).
+-- The music app floats; the native Quickshell mini player stays tiled. Accept
+-- the prior client title while the independent package is being upgraded.
 hl.window_rule({
     name  = "float-ryotunes",
     match = { class = "^ryotunes$" },
@@ -281,7 +278,7 @@ hl.window_rule({
 })
 hl.window_rule({
     name  = "float-ryotunes-qml",
-    match = { class = "^org\\.quickshell$", title = "^Ryotunes$" },
+    match = { class = "^org\\.quickshell$", title = "^(X-Music|Ryotunes)$" },
     float = true,
 })
 

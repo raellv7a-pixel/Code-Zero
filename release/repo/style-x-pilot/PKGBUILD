@@ -1,7 +1,7 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=8
+pkgrel=9
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
@@ -46,6 +46,12 @@ package() {
     fi
     install -d "$pkgdir/opt/ryoku"
     cp -a "$srcdir/style-x" "$pkgdir/opt/ryoku/style-x"
+    # Expose the same bundled faces to the two standalone clients via fontconfig.
+    local font target="$pkgdir/usr/share/fonts/code-zero-style-x"
+    install -d "$target"
+    for font in "$srcdir/style-x"/{assets/fonts/*,modules/iris/assets/fonts/*,ryokuPort/fonts}/*.ttf; do
+        ln -s "../../../../opt/ryoku/style-x/${font#"$srcdir/style-x/"}" "$target/${font##*/}"
+    done
     install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
     install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
         "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"

@@ -26,7 +26,7 @@
     if (!first || notified === first.requestId) return;
     notified = first.requestId;
     if (document.hasFocus() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    const n = new Notification("Rashin needs a decision", {
+    const n = new Notification("X-IA needs a decision", {
       body: first.title || "The agent is waiting for an approval",
       tag: "rashin-approval",
     });

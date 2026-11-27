@@ -1,0 +1,39 @@
+# Code-Zero Style-X overlay. Repackage the exact upstream Arch build without
+# rebuilding or replacing its playback engine, services, or launchers.
+pkgname=ryotunes
+pkgver=1.2.7
+pkgrel=2
+epoch=1
+pkgdesc='X-Music — native Style-X music player'
+arch=('x86_64')
+url='https://github.com/raellv7a-pixel/Code-Zero'
+license=('GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'libappindicator-gtk3' 'mpv' 'yt-dlp' 'ffmpeg' 'openssl'
+         'librsvg' 'desktop-file-utils' 'hicolor-icon-theme' 'xdg-utils' 'polkit'
+         'quickshell' 'ryoku-desktop')
+makedepends=('libarchive' 'python')
+install=ryotunes.install
+options=('!strip' '!debug')
+
+_base="https://github.com/Ryoku-dev/ryotunes/releases/download/v${pkgver}"
+_upstream="ryotunes-${pkgver}-1-x86_64.pkg.tar.zst"
+# Keep the matching complete upstream source in makepkg --allsource output.
+_source="ryotunes-${pkgver}.tar.gz"
+source=("$_base/$_upstream" "$_base/$_source" 'overlay.py' 'StyleXTheme.qml' 'x-music.svg')
+noextract=("$_upstream" "$_source")
+sha256sums=('b7b092848b6e27aa0c4df738a6d64f32101ba5ef1a342c5b93b46064190433bb'
+            '85c8e2461811401a2917634d9fa56a50564c39691a6a987cb1eb7375fffe4d8b'
+            'SKIP' 'SKIP' 'SKIP')
+
+package() {
+    local archive="$srcdir/$_upstream" info
+    info=$(bsdtar -xOf "$archive" .PKGINFO) || return 1
+    if ! grep -Fxq "pkgname = $pkgname" <<< "$info" ||
+        ! grep -Fxq "pkgver = $epoch:$pkgver-1" <<< "$info" ||
+        ! grep -Fxq 'arch = x86_64' <<< "$info"; then
+        printf 'Unexpected upstream Ryotunes package metadata.\n' >&2
+        return 1
+    fi
+    bsdtar -xpf "$archive" --no-same-owner -C "$pkgdir" usr
+    python3 "$srcdir/overlay.py" "$pkgdir"
+}

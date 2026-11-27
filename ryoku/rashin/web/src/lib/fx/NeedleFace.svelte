@@ -8,6 +8,7 @@
   import { Blobatar } from "@blobatar/svelte";
   import { gaze } from "@blobatar/svelte/gaze";
   import { happy, idle, sleepy, surprised, thinking, unsure, type Expression } from "blobatar/expression";
+  import { theme } from "$lib/state/theme.svelte";
   import "blobatar/motion.css";
   import "blobatar/gaze.css";
 
@@ -45,13 +46,14 @@
   const TONE = 0.7;
 
   const eyes = gaze({ travel: 3, target: "pointer" });
+  const motion = $derived(theme.reduceMotion ? false : animate);
 
   $effect(() => {
-    eyes.lookAt(follow && animate ? "pointer" : "rest");
+    eyes.lookAt(follow && motion ? "pointer" : "rest");
   });
 </script>
 
-{#if animate}
+{#if motion}
   <span class="face" style:width="{size}px" style:height="{size}px" data-mood={mood}>
     <Blobatar
       name={seed || "the needle"}
@@ -60,7 +62,7 @@
       tone={TONE}
       background={false}
       expression={EXPRESSIONS[mood]}
-      {animate}
+      animate={motion}
       title={label}
       {@attach eyes}
     />

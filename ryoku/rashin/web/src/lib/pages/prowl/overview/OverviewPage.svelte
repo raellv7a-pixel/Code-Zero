@@ -82,7 +82,7 @@
       const status = await api.status();
       daemon = (status as { prowl?: ProwlDaemonStatus }).prowl ?? null;
     } catch {
-      error = "Rashin did not answer. Start the Rashin service, then retry.";
+      error = "X-IA did not answer. Start the local service, then retry.";
     }
 
     const results = await Promise.allSettled([
@@ -121,7 +121,7 @@
     );
     if (gatewayDown) {
       starting = true;
-      error = "Rashin is starting Prowl. This page will retry automatically.";
+      error = "X-IA is starting Prowl. This page will retry automatically.";
       retryTimer = window.setTimeout(() => void load(), 2_000);
     } else if (failures[0]) {
       const reason = failures[0].reason;
@@ -182,9 +182,9 @@
   });
 </script>
 
-<Page title="Gateway overview" gloss="総覧" lead="One route for Rashin and every connected harness.">
+<Page title="Gateway overview" gloss="総覧" lead="One route for X-IA and every connected harness.">
   {#if loading}
-    <Empty title="Reading Prowl" body="Rashin is checking the gateway, routing pool, traffic, and project index." />
+    <Empty title="Reading Prowl" body="X-IA is checking the gateway, routing pool, traffic, and project index." />
   {:else}
     <div class="overview-grid">
       {#if error}
@@ -196,7 +196,7 @@
       {/if}
       {#if actionError}<p class="wide action-error" role="alert">{actionError}</p>{/if}
 
-      <Card title="Gateway" gloss="門" lead="The local inference endpoint Rashin owns.">
+      <Card title="Gateway" gloss="門" lead="The local inference endpoint X-IA uses.">
         <div class="gateway-state">
           <Lamp state={daemon?.running ? "ok" : starting ? "busy" : "idle"} />
           <div>

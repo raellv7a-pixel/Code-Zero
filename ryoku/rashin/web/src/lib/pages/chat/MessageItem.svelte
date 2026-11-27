@@ -76,15 +76,15 @@
     gap: var(--s3);
     max-width: 62%;
     padding: var(--s3) var(--s4);
-    border-radius: var(--radius);
-    background: var(--bone);
-    color: var(--ink-on-bone);
+    border-radius: var(--island-radius);
+    background: var(--secondary);
+    color: var(--on-secondary);
     line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .prompt-images { display: flex; flex-wrap: wrap; gap: var(--s2); }
-  .prompt-images img { width: 112px; height: 80px; border: 1px solid color-mix(in srgb, var(--ink-on-bone) 25%, transparent); border-radius: 4px; object-fit: cover; }
+  .prompt-images img { width: 112px; height: 80px; border: 1px solid color-mix(in srgb, var(--on-secondary) 25%, transparent); border-radius: var(--radius); object-fit: cover; }
   .agent-message { display: flex; flex-direction: column; gap: var(--s3); }
   .agent-message.continued { margin-top: calc(-1 * var(--s2)); }
   .agent-head { display: flex; align-items: center; gap: var(--s3); color: var(--ink); font-size: var(--f-row); font-weight: 500; }

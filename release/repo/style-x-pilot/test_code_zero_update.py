@@ -39,6 +39,12 @@ class SignedReleaseTest(unittest.TestCase):
             "assets": {"x86_64": {"name": f"{update.PACKAGE}-2.33.87-10-x86_64.pkg.tar.zst",
                                  "size": 500, "sha256": "0" * 64}},
         }
+        self.apps = {
+            "ryoku-rashin": {"name": "ryoku-rashin-1.1.1-2-x86_64.pkg.tar.zst",
+                            "version": "1:1.1.1-2", "sha256": "a" * 64, "size": 300},
+            "ryotunes": {"name": "ryotunes-1.2.7-2-x86_64.pkg.tar.zst",
+                         "version": "1:1.2.7-2", "sha256": "b" * 64, "size": 400},
+        }
 
     def sign(self, manifest, directory=None):
         directory = directory or self.temp
@@ -69,6 +75,30 @@ class SignedReleaseTest(unittest.TestCase):
                     manifest["assets"]["x86_64"][field] = value
                     with self.assertRaises(update.UpdateError):
                         update.read_release(path, self.sign(manifest, path))
+
+    def test_signed_apps_only_after_pilot_bootstrap_without_new_installs_or_downgrades(self):
+        self.manifest["apps"] = {"x86_64": self.apps}
+        release = update.read_release(self.temp, self.sign(self.manifest))
+        installed = {update.PACKAGE: "2.33.87-9", "ryoku-rashin": "1:1.1.1-1"}
+        pending = update.pending_packages(release, "x86_64", installed)
+        self.assertEqual(set(pending), {update.PACKAGE, "ryoku-rashin"})
+        installed[update.PACKAGE] = release["version"]
+        installed["ryotunes"] = "1:1.2.7-3"
+        self.assertEqual(update.pending_packages(release, "x86_64", installed),
+                         {"ryoku-rashin": self.apps["ryoku-rashin"]})
+        installed["ryoku-rashin"] = self.apps["ryoku-rashin"]["version"]
+        self.assertEqual(update.pending_packages(release, "x86_64", installed), {})
+
+    def test_signed_manifest_cannot_redirect_an_app_asset_or_add_a_system_package(self):
+        music = self.apps["ryotunes"]
+        for apps in ({"ryotunes": dict(music, name="../" + music["name"])},
+                     {"ryotunes": dict(music, version="1.2.7-2")},
+                     {"linux": music}):
+            with self.subTest(apps=apps), tempfile.TemporaryDirectory(dir=self.temp) as tmp:
+                path = Path(tmp)
+                self.manifest["apps"] = {"x86_64": apps}
+                with self.assertRaises(update.UpdateError):
+                    update.read_release(path, self.sign(self.manifest, path))
 
     def test_package_signature_covers_the_archive_bytes(self):
         package = self.temp / "style-x.pkg.tar.zst"

@@ -9,7 +9,7 @@ import qs.services
 Singleton {
     id: root
 
-    readonly property var page: ({ id: "rashin", cluster: 3, title: "Rashin", icon: "smart_toy" })
+    readonly property var page: ({ id: "rashin", cluster: 3, title: "X-IA", icon: "smart_toy" })
     property var installed: null
     property var service: null
     property var manifest: null
@@ -100,14 +100,14 @@ Singleton {
     }
 
     readonly property var serviceRows: [
-        root.row("Service", "enabled", "Enable Rashin", "switch", {
-            description: "Install and start Rashin with the desktop. Turning it off stops and removes it. Package changes require authorization.",
+        root.row("Service", "enabled", "Enable X-IA", "switch", {
+            description: "Install and start X-IA with the desktop. Turning it off stops and removes it. Package changes require authorization.",
             state: () => root.installed === true && root.service?.enabled === true,
             set: value => root.setEnabled(value),
             locked: () => root.busy || setup.running || root.installed === null || (root.installed && !root.service),
             note: () => root.actionNote("enabled")
         }),
-        root.row("Service", "status", "Rashin status", "action", {
+        root.row("Service", "status", "X-IA status", "action", {
             button: "Refresh", run: () => root.refresh(), locked: () => root.busy,
             note: () => [root.serviceState(), root.readError].filter(Boolean).join(" · ")
         }),
@@ -168,7 +168,7 @@ Singleton {
             note: () => root.actionNote("chat") || (!root.backends.some(backend => backend.available) ? Translation.tr("No chat adapters available") : "")
         }),
         root.row("Resources", "snippet", "Agent instructions", "action", {
-            description: "Copy the paths and instructions for an agent that Rashin does not wire directly.",
+            description: "Copy the paths and instructions for an agent that X-IA does not wire directly.",
             button: "Copy", run: () => root.copySnippet(), locked: () => !root.canManage || !root.manifest,
             note: () => root.actionNote("snippet")
         })
@@ -190,7 +190,7 @@ Singleton {
         onExited: code => {
             const step = root.job;
             if (step === "action") {
-                if (code !== 0) root.actionError = failure.text.trim().split("\n").pop() || Translation.tr("Rashin could not complete the action.");
+                if (code !== 0) root.actionError = failure.text.trim().split("\n").pop() || Translation.tr("X-IA could not complete the action.");
                 root.job = "";
                 root.refresh();
                 return;
@@ -209,16 +209,16 @@ Singleton {
                 }
                 root.service = null;
                 root.manifest = null;
-                if (root.installed === null) root.readError = Translation.tr("Could not read Rashin installation status.");
+                if (root.installed === null) root.readError = Translation.tr("Could not read X-IA installation status.");
                 break;
             case "status":
                 root.service = typeof data?.enabled === "boolean" ? data : null;
-                if (!root.service) root.readError = Translation.tr("Could not read the Rashin service status.");
+                if (!root.service) root.readError = Translation.tr("Could not read the X-IA service status.");
                 root.probe("manifest", ["ryoku-rashin", "paths", "--json"]);
                 return;
             case "manifest":
                 root.manifest = data;
-                if (!data && !root.readError) root.readError = Translation.tr("Could not read the Rashin agent manifest.");
+                if (!data && !root.readError) root.readError = Translation.tr("Could not read the X-IA agent manifest.");
                 break;
             }
             root.job = "";

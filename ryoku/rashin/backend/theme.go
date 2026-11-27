@@ -7,12 +7,9 @@ import (
 	"strings"
 )
 
-// The dashboard is a Ryoku surface, so it resolves its colours the way every
-// Ryoku app does (ryoku/ui/Singletons/Tokens.qml): a named scheme in shell.json
-// (themePalette) wins, then the live wallpaper palette in colors.json while
-// theme.json's followWallpaper is not false, then the signature default. A role
-// that is missing or empty falls through to the next layer, so a colors.json
-// caught mid-write never paints the page black.
+// A running Style-X shell publishes its resolved appearance. Without that
+// snapshot, keep the existing Ryoku palette precedence: named scheme, live
+// wallpaper, then signature defaults, with missing roles falling through.
 
 // themeRoles are the Material roles the dashboard paints with, and the
 // signature default each one falls back to (Tokens.qml's defaults).
@@ -26,10 +23,30 @@ var themeRoles = []struct{ key, base string }{
 	{"primary", "#e2342a"},
 }
 
+var styleXRoles = [...]string{
+	"primary", "onPrimary", "secondary", "onSecondary", "tertiary", "onTertiary",
+	"background", "onBackground", "surface", "onSurface", "surfaceContainerLow",
+	"surfaceContainer", "surfaceContainerHigh", "onSurfaceVariant", "outline",
+	"outlineVariant", "inverseSurface", "inverseOnSurface", "error", "onError",
+}
+
+type styleXAppearance struct {
+	Preset        string  `json:"preset"`
+	FontUI        string  `json:"fontUi"`
+	FontDisplay   string  `json:"fontDisplay"`
+	FontMono      string  `json:"fontMono"`
+	RadiusControl float64 `json:"radiusControl"`
+	RadiusPanel   float64 `json:"radiusPanel"`
+	Spacing       float64 `json:"spacing"`
+	MotionMS      float64 `json:"motionMs"`
+	Scale         float64 `json:"scale"`
+}
+
 // Theme is what the dashboard needs to wear the desktop's look.
 type Theme struct {
 	Roles        map[string]string `json:"roles"`
-	Source       string            `json:"source"` // "scheme", "wallpaper", or "default"
+	Source       string            `json:"source"` // "style-x", "scheme", "wallpaper", or "default"
+	Appearance   *styleXAppearance `json:"appearance,omitempty"`
 	ReduceMotion bool              `json:"reduceMotion"`
 }
 
@@ -64,9 +81,40 @@ func usableHex(v any) (string, bool) {
 	return s, ok && strings.HasPrefix(s, "#") && (len(s) == 7 || len(s) == 9)
 }
 
-// ThemeNow resolves the dashboard palette from the same three files the
-// desktop reads.
+func styleXTheme() (Theme, bool) {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		return Theme{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(runtime, "code-zero-style-x-theme.json"))
+	if err != nil {
+		return Theme{}, false
+	}
+	var snapshot struct {
+		Schema int `json:"schema"`
+		Theme
+	}
+	if json.Unmarshal(b, &snapshot) != nil || snapshot.Schema != 1 || snapshot.Appearance == nil {
+		return Theme{}, false
+	}
+	if a := snapshot.Appearance; a.Spacing <= 0 || a.Scale <= 0 || a.RadiusControl < 0 || a.RadiusPanel < 0 || a.MotionMS < 0 {
+		return Theme{}, false
+	}
+	for _, role := range styleXRoles {
+		v := snapshot.Roles[role]
+		if len(v) != 7 || v[0] != '#' || strings.Trim(v[1:], "0123456789abcdefABCDEF") != "" {
+			return Theme{}, false
+		}
+	}
+	snapshot.Source = "style-x"
+	return snapshot.Theme, true
+}
+
+// ThemeNow prefers the shell's resolved appearance over the legacy palette files.
 func ThemeNow() Theme {
+	if th, ok := styleXTheme(); ok {
+		return th
+	}
 	shell := readJSONObject(filepath.Join(configHome(), "ryoku", "shell.json"))
 	named, _ := shell["themePalette"].(map[string]any)
 

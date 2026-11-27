@@ -167,7 +167,7 @@
 <Page title="Ask" gloss="質問" lead="A quick, read-only answer. Move work to Agent only when you choose to.">
   <div class="ask-grid">
     <section class="ask-main">
-      <Card title="Ask Rashin" gloss="問">
+      <Card title="Ask X-IA" gloss="問">
         <div class="route-row">
           <div>
             <span class="t-label">Ask route</span>
@@ -190,7 +190,7 @@
             bind:value={question}
             rows="4"
             placeholder="Ask a question about this machine…"
-            aria-label="Ask Rashin"
+            aria-label="Ask X-IA"
             disabled={running}
             onkeydown={handleKey}
           ></textarea>

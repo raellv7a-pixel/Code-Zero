@@ -21,6 +21,10 @@
   const preferenceKey = (name: string) => `rashin.${lane}.${name}`;
   let sessionsOpen = $state(localStorage.getItem(preferenceKey("sessions-open")) !== "0");
   let inspectorOpen = $state(localStorage.getItem(preferenceKey("inspector-open")) !== "0");
+  let compact = $state(false);
+  let compactPane = $state<"sessions" | "inspector" | null>(null);
+  const showSessions = $derived(compact ? compactPane === "sessions" : sessionsOpen);
+  const showInspector = $derived(compact ? compactPane === "inspector" : inspectorOpen);
   let composerField: HTMLTextAreaElement | undefined = $state();
   let lastSessionStamp = "";
   let terminalBusy = $state(false);
@@ -35,11 +39,19 @@
   });
 
   function setSessionsOpen(open: boolean): void {
+    if (compact) {
+      compactPane = open ? "sessions" : null;
+      return;
+    }
     sessionsOpen = open;
     localStorage.setItem(preferenceKey("sessions-open"), open ? "1" : "0");
   }
 
   function setInspectorOpen(open: boolean): void {
+    if (compact) {
+      compactPane = open ? "inspector" : null;
+      return;
+    }
     inspectorOpen = open;
     localStorage.setItem(preferenceKey("inspector-open"), open ? "1" : "0");
   }
@@ -74,8 +86,8 @@
     event.preventDefault();
     if (key === "n") newChat();
     else if (key === "k") composerField?.focus();
-    else if (key === "b") setSessionsOpen(!sessionsOpen);
-    else setInspectorOpen(!inspectorOpen);
+    else if (key === "b") setSessionsOpen(!showSessions);
+    else setInspectorOpen(!showInspector);
   }
 
   $effect(() => {
@@ -87,14 +99,24 @@
 
   onMount(() => {
     store.loadSessions();
+    const viewport = matchMedia("(max-width: 860px)");
+    const updateLayout = () => {
+      compact = viewport.matches;
+      compactPane = null;
+    };
+    updateLayout();
+    viewport.addEventListener("change", updateLayout);
     window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
+    return () => {
+      viewport.removeEventListener("change", updateLayout);
+      window.removeEventListener("keydown", handleShortcut);
+    };
   });
 </script>
 
 <Page {title} {gloss} bare>
-  <div class="workspace">
-    {#if sessionsOpen}
+  <div class="workspace" class:compact>
+    {#if showSessions}
       <SessionsPane
         {lane}
         sessions={store.state.history}
@@ -109,25 +131,28 @@
     {/if}
 
     <section class="conversation" aria-label={lane === "ryoku" ? "Chat with the Needle" : `Chat with ${store.state.agent || "Hermes"}`}>
-      {#if !sessionsOpen || !inspectorOpen}
+      <header class="conversation-head">
+        <div class="conversation-name">
+          <span class="t-label">X-IA workspace</span>
+          <div><h1>{title}</h1><span class="t-jp">{gloss}</span></div>
+        </div>
         <div class="pane-reveals">
-          {#if !sessionsOpen}
+          {#if !showSessions}
             <button type="button" onclick={() => setSessionsOpen(true)}>
               <Icon name="sidebar" size={14} />
               Conversations
               <Kbd keys={["Ctrl", "B"]} />
             </button>
           {/if}
-          <span></span>
-          {#if !inspectorOpen}
+          {#if !showInspector}
             <button type="button" onclick={() => setInspectorOpen(true)}>
+              <Icon name="sliders" size={14} />
               Inspector
               <Kbd keys={["Ctrl", "I"]} />
-              <Icon name="sliders" size={14} />
             </button>
           {/if}
         </div>
-      {/if}
+      </header>
 
       <div class="transcript-wrap">
         <Transcript
@@ -183,7 +208,7 @@
       />
     </section>
 
-    {#if inspectorOpen}
+    {#if showInspector}
       <Inspector
         session={store.state.session}
         cwd={currentSession?.cwd}
@@ -204,18 +229,17 @@
 </Page>
 
 <style>
-  .workspace { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; min-height: 0; overflow: hidden; }
-  .conversation { display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--paper); }
+  .workspace { position: relative; display: flex; gap: var(--s3); height: 100%; min-height: 0; overflow: hidden; }
+  .conversation { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; border: 1px solid var(--line-soft); border-radius: var(--island-radius); background: var(--paper); }
+  .conversation-head { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--s2); flex: none; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line-soft); border-radius: max(0px, calc(var(--island-radius) - 1px)) max(0px, calc(var(--island-radius) - 1px)) 0 0; background: var(--panel); }
+  .conversation-name > div { display: flex; align-items: baseline; gap: var(--s2); }
+  .conversation-name h1 { color: var(--ink); font: 600 var(--f-value)/1.1 var(--display); }
   .transcript-wrap { position: relative; display: flex; flex: 1; min-height: 0; }
   .dock-wrap { flex: none; padding: 0 var(--s5) var(--s3); }
-  .pane-reveals { display: grid; grid-template-columns: auto 1fr auto; align-items: center; min-height: 44px; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line-soft); }
-  .pane-reveals button { display: inline-flex; align-items: center; gap: var(--s2); min-height: 28px; padding: 0 var(--s2); border-radius: var(--radius); color: var(--ink-mute); font-size: var(--f-small); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+  .pane-reveals { display: flex; flex-wrap: wrap; gap: var(--s1); }
+  .pane-reveals button { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--ctl-h); padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink-dim); background: var(--control); font-size: var(--f-small); transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
   .pane-reveals button:hover { color: var(--ink); background: var(--tint5); }
-
-  @container (max-width: 1050px) {
-    .workspace { grid-template-columns: minmax(0, 1fr); }
-    .workspace :global(.sessions), .workspace :global(.inspector) { position: absolute; inset-block: 0; z-index: 20; border-color: var(--line-strong); }
-    .workspace :global(.sessions) { left: 0; }
-    .workspace :global(.inspector) { right: 0; }
-  }
+  .compact :global(.sessions), .compact :global(.inspector) { position: absolute; inset-block: 0; z-index: 20; border-color: var(--line-strong); }
+  .compact :global(.sessions) { left: 0; }
+  .compact :global(.inspector) { right: 0; }
 </style>

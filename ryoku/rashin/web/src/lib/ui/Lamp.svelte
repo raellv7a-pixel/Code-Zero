@@ -1,5 +1,4 @@
-<!-- A status dot: data, so it may carry colour. Bone is alive, hollow is
-     idle, the sun is an alert. It breathes while something is in flight. -->
+<!-- A status dot: hollow is idle, solid signals state, and a live job pulses. -->
 <script lang="ts">
   interface Props {
     state: "ok" | "idle" | "bad" | "busy";
@@ -22,8 +21,8 @@
     flex: none;
     transition: background-color var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
   }
-  .ok { background: var(--bone); border-color: var(--bone); }
+  .ok { background: var(--tertiary); border-color: var(--tertiary); }
   .bad { background: var(--alert); border-color: var(--alert); }
-  .busy { background: var(--bone); border-color: var(--bone); animation: lamp-breathe 1.6s var(--ease) infinite; }
+  .busy { background: var(--accent); border-color: var(--accent); animation: lamp-breathe 1.6s var(--ease) infinite; }
   @keyframes lamp-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 </style>

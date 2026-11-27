@@ -1,6 +1,9 @@
 # Changelog: ryoku/apps/
 
 ## Unreleased
+- **X-IA and X-Music follow Style-X.** The AI console and music client take on
+  the active shell's palette, typography and control shapes. Their launchers
+  and windows use the new names without replacing local data.
 - **Thunar follows the terminal picked in Settings.** Folder paths and quoted
   commands stay intact with or without the Xfce preferred-app helper.
 

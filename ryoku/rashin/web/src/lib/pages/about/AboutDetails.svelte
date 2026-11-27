@@ -27,16 +27,16 @@
 </script>
 
 {#if error && !about}
-  <Empty title="About data is unavailable" body="Start the Rashin daemon, then return here for build and path details." />
+  <Empty title="About data is unavailable" body="Start the X-IA service, then return here for build and path details." />
 {:else if about}
   <div class="about-grid">
     <Card class="intro">
       <div class="intro-copy">
-        <span class="seal t-jp">力</span>
+        <span class="seal" aria-hidden="true">X</span>
         <div>
-          <span class="t-label">Local agent OS</span>
-          <h2>Rashin keeps the machine legible to every agent.</h2>
-          <p>Its maintained map replaces repeated discovery, while the resident session and this console share one transcript.</p>
+          <span class="t-label">Style-X / AI workspace</span>
+          <h2>X-IA keeps your machine and agents in one workspace.</h2>
+          <p>The vault gives agents a maintained map of your machine, and the resident session shares its history with this workspace. X-IA follows the active Style-X theme.</p>
         </div>
       </div>
       <div class="build">
@@ -57,7 +57,7 @@
 
     <Card title="Quick start" gloss="開始">
       <ol>
-        <li><span>1</span><p>Enable Rashin in Ryoku Settings under Advanced.</p></li>
+        <li><span>1</span><p>Start the local service with <code>ryoku-rashin enable</code>.</p></li>
         <li><span>2</span><p>Connect an installed harness through Prowl.</p></li>
         <li><span>3</span><p>Chat here, or run the agent inside the vault.</p></li>
       </ol>
@@ -94,8 +94,8 @@
   .about-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
   :global(.about-grid > .intro), :global(.about-grid > .wide) { grid-column: 1 / -1; }
   .intro-copy { display: flex; align-items: flex-start; gap: var(--s5); }
-  .seal { display: grid; place-items: center; width: var(--s7); height: var(--s7); flex: none; border-radius: var(--radius); background: var(--alert); color: var(--ink-on-bone); font-size: 28px; }
-  h2 { max-width: 25ch; margin-top: var(--s1); color: var(--ink); font-family: var(--display); font-size: 28px; font-weight: 400; line-height: 1.18; }
+  .seal { display: grid; place-items: center; width: var(--s7); aspect-ratio: 1; flex: none; border-radius: var(--radius); background: var(--sun); color: var(--on-sun); font: 700 var(--f-value)/1 var(--display); }
+  h2 { max-width: 28ch; margin-top: var(--s1); color: var(--ink); font: 600 var(--f-value)/1.18 var(--display); }
   .intro-copy p { max-width: 68ch; margin-top: var(--s3); color: var(--ink-mute); }
   .build { display: grid; grid-template-columns: auto auto 1fr; gap: var(--s5); align-items: end; margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line-soft); }
   .build > div { display: grid; gap: var(--s1); }

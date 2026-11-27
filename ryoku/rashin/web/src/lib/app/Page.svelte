@@ -37,7 +37,7 @@
   .page {
     height: 100%;
     overflow: auto;
-    padding: var(--s6) var(--s7) var(--s7);
+    padding: 0 var(--s1) var(--s5);
     animation: page-in var(--t-mid) var(--ease-out);
   }
   .page.bare { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
@@ -48,13 +48,21 @@
     grid-template-areas: "name tools" "lead tools";
     column-gap: var(--s5);
     row-gap: var(--s2);
-    align-items: start;
-    margin-bottom: var(--s6);
+    align-items: center;
+    margin-bottom: var(--s3);
+    padding: var(--s4) var(--s5);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--island-radius);
+    background: var(--panel);
   }
   .page-name { grid-area: name; display: flex; align-items: baseline; gap: var(--s3); }
   .page-gloss { font-size: var(--f-row); }
   .page-lead { grid-area: lead; color: var(--ink-mute); max-width: 70ch; }
   .page-tools { grid-area: tools; display: flex; align-items: center; gap: var(--s2); }
+  @container (max-width: 600px) {
+    .page-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "lead" "tools"; }
+    .page-tools { flex-wrap: wrap; }
+  }
   .page-body { min-width: 0; }
   .page.bare > .page-body { flex: 1; min-height: 0; }
 </style>

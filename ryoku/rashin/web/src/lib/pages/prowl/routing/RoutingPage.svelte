@@ -131,7 +131,7 @@
       quick = await api.quick();
       quickError = "";
     } catch (reason) {
-      quickError = errorMessage(reason, "Start the Rashin service, then retry.");
+      quickError = errorMessage(reason, "Start the X-IA service, then retry.");
     }
   }
 
@@ -320,7 +320,7 @@
     onretry={() => void load()}
   />
 {:else}
-  <Page title="Routing sets" gloss="経路" lead="Build named model sets, choose how each set routes, and keep Rashin's two lanes on the same gateway.">
+  <Page title="Routing sets" gloss="経路" lead="Build named model sets, choose how each set routes, and keep X-IA's two lanes on the same gateway.">
     {#snippet tools()}
       <Button icon="refresh" busy={loading} onclick={() => void load()}>Refresh</Button>
       <Button icon="plus" variant="plate" onclick={openCreate}>New empty set</Button>

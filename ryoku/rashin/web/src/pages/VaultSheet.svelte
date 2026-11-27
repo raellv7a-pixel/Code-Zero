@@ -82,7 +82,7 @@
       chooseFile(fallback);
       if (routePath === fallback) await openDocument(fallback);
     } catch {
-      error = "The vault is out of reach. Start the Rashin daemon, then try again.";
+      error = "The vault is out of reach. Start the X-IA service, then try again.";
     } finally {
       loading = false;
     }

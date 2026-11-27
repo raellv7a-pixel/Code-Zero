@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,6 +24,7 @@ func themeEnv(t *testing.T) (cfg, cache, state string) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(root, "runtime"))
 	return
 }
 
@@ -96,6 +98,63 @@ func TestThemeResolvesLikeTheDesktop(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestThemeUsesLiveStyleXSnapshot(t *testing.T) {
+	cfg, _, _ := themeEnv(t)
+	path := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "code-zero-style-x-theme.json")
+	writeThemeFile(t, filepath.Join(cfg, "ryoku", "shell.json"), `{"themePalette":{"primary":"#88c0d0"}}`)
+	roles := make(map[string]string, len(styleXRoles))
+	for _, role := range styleXRoles {
+		roles[role] = "#123456"
+	}
+	writeSnapshot := func(schema int) {
+		t.Helper()
+		body, err := json.Marshal(struct {
+			Schema int `json:"schema"`
+			Theme
+		}{
+			Schema: schema,
+			Theme: Theme{
+				Roles: roles, ReduceMotion: true,
+				Appearance: &styleXAppearance{Preset: "editorial", FontUI: "Test UI", RadiusControl: 0, Spacing: 1, Scale: 1.2},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeThemeFile(t, path, string(body))
+	}
+	check := func(source, primary string) {
+		t.Helper()
+		th := ThemeNow()
+		if th.Source != source || th.Roles["primary"] != primary {
+			t.Fatalf("ThemeNow() source=%q primary=%q, want %q %q", th.Source, th.Roles["primary"], source, primary)
+		}
+		if source == "style-x" {
+			if !th.ReduceMotion || th.Appearance == nil || th.Appearance.FontUI != "Test UI" || th.Appearance.Scale != 1.2 || th.Appearance.RadiusControl != 0 {
+				t.Fatalf("snapshot appearance was not retained: %+v", th)
+			}
+		} else if th.Appearance != nil || th.ReduceMotion {
+			t.Fatalf("snapshot appearance survived fallback: %+v", th)
+		}
+	}
+
+	check("scheme", "#88c0d0")
+	writeSnapshot(1)
+	check("style-x", "#123456")
+	roles["primary"] = "#abcdef"
+	writeSnapshot(1)
+	check("style-x", "#abcdef")
+	writeSnapshot(2)
+	check("scheme", "#88c0d0")
+	roles["primary"] = "#gggggg"
+	writeSnapshot(1)
+	check("scheme", "#88c0d0")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check("scheme", "#88c0d0")
 }
 
 func TestCurrentWallpaperOnlyServesKnownFiles(t *testing.T) {

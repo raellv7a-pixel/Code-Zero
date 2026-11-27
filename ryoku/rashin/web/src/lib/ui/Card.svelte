@@ -1,5 +1,4 @@
-<!-- A flat plate with a hairline. The head pairs the Latin title with its
-     kanji gloss when the card is a section; a bare card is just a frame. -->
+<!-- An island with optional contextual heading and tools. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
@@ -36,8 +35,8 @@
     flex-direction: column;
     min-width: 0;
     border: 1px solid var(--line-soft);
-    border-radius: var(--radius);
-    background: var(--paper);
+    border-radius: var(--island-radius);
+    background: var(--panel);
   }
   /* The head keeps its inset even when the body is flush (a table, a
      toolbar), and the body starts a full step below the lead: a lead
@@ -48,7 +47,7 @@
   .card.pad .card-head + .card-body { margin-top: 0; }
   .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
   .card-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: var(--s2); }
-  .card-title { font-size: var(--f-row); font-weight: 500; color: var(--ink); }
+  .card-title { font-family: var(--display); font-size: var(--f-row); font-weight: 600; color: var(--ink); }
   .card-lead { grid-column: 1 / -1; margin-top: var(--s2); color: var(--ink-mute); font-size: var(--f-small); line-height: 1.5; max-width: 70ch; }
   .card-tools { display: flex; align-items: center; gap: var(--s2); flex: none; }
   .card-body { min-width: 0; }
