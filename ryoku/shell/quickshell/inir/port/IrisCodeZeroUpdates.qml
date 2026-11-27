@@ -43,6 +43,7 @@ Singleton {
     }
 
     onCheckEveryChanged: Qt.callLater(root.schedule)
+    onAvailableChanged: Qt.callLater(root.maybeNotify)
     onNotifyEnabledChanged: Qt.callLater(root.maybeNotify)
 
     function start(): void {
@@ -54,7 +55,7 @@ Singleton {
     function schedule(): void {
         periodic.stop();
         if (!root.started || !root.helperPresent || root.busy || root.appliedVersion || !root.checkEvery) return;
-        const remaining = root.lastCheckedAt ? root.lastCheckedAt + root.checkEvery - Date.now() : 0;
+        const remaining = root.lastCheckedAt ? root.lastCheckedAt + root.checkEvery - Date.now() : 4000;
         periodic.interval = Math.max(1, Math.min(root.checkEvery, remaining));
         periodic.start();
     }
@@ -129,22 +130,32 @@ Singleton {
 
     function maybeNotify(): void {
         if (!root.notifyEnabled || root.busy || !root.available || root.release.tag === root.lastNotifiedTag) return;
-        // Some notification surfaces render markup and others show literal text.
-        // Preserve the full original in Prism; send a markup-free excerpt here.
+        if (!noticeDelay.running) noticeDelay.start();
+    }
+
+    function notify(): void {
+        if (!root.notifyEnabled || root.busy || !root.available || root.release.tag === root.lastNotifiedTag) return;
+        // Keep the full notes as plain text in Prism. Banners only need a short excerpt.
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);
         const excerpt = chars.length > 320 ? chars.slice(0, 320).join("") + "…" : notes;
         const title = Translation.tr("Style-X %1 is available").arg(root.release.version);
         const action = Translation.tr("Open Prism Updates");
         root.lastNotifiedTag = root.release.tag;
-        notifier.exec(["notify-send", "--app-name=Code-Zero", "--icon=system-software-update", "--wait",
-            "--action=default=" + action, "--action=open=" + action, "--", title,
-            excerpt || Translation.tr("No release notes were provided.")]);
+        notifier.exec(["notify-send", "--app-name=Code-Zero", "--icon=system-software-update",
+            "--action=default=" + action, "--action=code-zero-updates=" + action, "--", title, excerpt]);
     }
 
     Timer {
         id: periodic
         onTriggered: root.beginCheck(false)
+    }
+
+    // The family restores notification history and loads translations asynchronously at startup.
+    Timer {
+        id: noticeDelay
+        interval: 1500
+        onTriggered: root.notify()
     }
 
     Process {
@@ -173,7 +184,7 @@ Singleton {
         id: notifier
         stdout: StdioCollector { id: action }
         onExited: (code, status) => {
-            if (status === 0 && code === 0 && ["default", "open"].includes(action.text.trim())) root.openSettings();
+            if (status === 0 && code === 0 && ["default", "code-zero-updates"].includes(action.text.trim())) root.openSettings();
         }
     }
 }
