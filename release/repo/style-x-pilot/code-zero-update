@@ -3,6 +3,7 @@
 
 import fcntl
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 
 ORIGIN = "https://github.com/raellv7a-pixel/Code-Zero/releases"
@@ -40,6 +42,22 @@ REVISION = re.compile(r"[0-9a-f]{40}\Z")
 PACMAN_CONFIG = "[options]\nArchitecture = auto\nSigLevel = Required\nLocalFileSigLevel = Required\n"
 INSTALL_ENV = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": "/root"}
 
+PLATFORM_BOOTSTRAP = "2.33.87-14"
+PLATFORM_PREFIX = "code-zero-"
+
+
+def platform():
+    # -I excludes PYTHONPATH. Only a sibling source checkout or the installed
+    # package tree next to this executable may supply the implementation.
+    location = Path(__file__).resolve().parent
+    if location.name == "bin":
+        location = location.parent / "lib/code-zero"
+    sys.path.insert(0, str(location))
+    try:
+        module = importlib.import_module("code_zero_platform")
+    finally:
+        sys.path.pop(0)
+    return module, SimpleNamespace(**globals())
 
 class UpdateError(Exception):
     pass
@@ -93,7 +111,15 @@ def matches(pattern, value):
 def read_release(directory, signed_path):
     body = signed_path.with_suffix(".json")
     verify(directory, signed_path, output=body)
-    manifest = json.loads(body.read_bytes())
+    with body.open("rb") as stream:
+        raw = stream.read(MAX_MANIFEST + 1)
+    if len(raw) > MAX_MANIFEST:
+        raise UpdateError("O manifesto excede o limite do canal.")
+    if signed_path.name.startswith(PLATFORM_PREFIX):
+        implementation, legacy = platform()
+        release = json.loads(raw, object_pairs_hook=implementation.unique_object)
+        return implementation.validate(legacy, release)
+    manifest = json.loads(raw)
     if not isinstance(manifest, dict) or type(manifest.get("schema")) is not int \
             or manifest["schema"] != 1 or manifest.get("package") != PACKAGE:
         raise UpdateError("Manifesto de atualização inválido.")
@@ -154,7 +180,7 @@ def read_tagged_release(directory, tag):
     return signed, release
 
 
-def live_releases(directory):
+def live_releases(directory, prefix="style-x-"):
     """Treat GitHub as a bounded discovery hint, not as a source of trusted contents."""
     releases = {}
     path = directory / "releases.json"
@@ -168,7 +194,7 @@ def live_releases(directory):
                     or type(row.get("draft")) is not bool:
                 raise UpdateError("Lista de releases Style-X inválida.")
             tag = row["tag_name"]
-            if row["draft"] or not tag.startswith("style-x-") or not matches(VERSION, tag.removeprefix("style-x-")):
+            if row["draft"] or not tag.startswith(prefix) or not matches(VERSION, tag.removeprefix(prefix)):
                 continue
             if tag in releases:
                 raise UpdateError(f"Tag duplicada na lista de releases Style-X: {tag}.")
@@ -178,12 +204,12 @@ def live_releases(directory):
     raise UpdateError("A lista de releases ultrapassa o limite de consulta do Style-X.")
 
 
-def live_candidate(releases, floor):
+def live_candidate(releases, floor, prefix="style-x-"):
     tag = None
     version = floor
     ambiguous = False
     for candidate in releases:
-        candidate_version = candidate.removeprefix("style-x-")
+        candidate_version = candidate.removeprefix(prefix)
         order = version_cmp(candidate_version, version)
         if order > 0:
             tag, version, ambiguous = candidate, candidate_version, False
@@ -222,7 +248,10 @@ def read_live_release(directory, tag, row):
             raise UpdateError(f"Arquivo ausente, incompleto ou divergente na release {tag}: {name}.")
 
     require_asset("code-zero.asc", MAX_MANIFEST, signed.stat().st_size, sha256(signed))
-    packages = list(release["assets"].values()) + list(release.get("companion", {}).values())
+    if release["schema"] == 2:
+        packages = [package for plan in release["plans"].values() for package in plan["packages"]]
+    else:
+        packages = list(release["assets"].values()) + list(release.get("companion", {}).values())
     for field in ("apps", "components"):
         for entries in release.get(field, {}).values():
             packages.extend(entries.values())
@@ -278,6 +307,13 @@ def pending_packages(release, arch, installed):
 def check(directory):
     installed = installed_versions()
     current = installed.get(PACKAGE)
+    if not current or not newer(PLATFORM_BOOTSTRAP, current):
+        implementation, legacy = platform()
+        found = implementation.discover(legacy, directory)
+        if found:
+            signed, release = found
+            print(json.dumps(implementation.describe(legacy, release, signed, []), ensure_ascii=False))
+            return
     if not current:
         raise UpdateError("O pacote Style-X não está instalado.")
     if newer(MIGRATION_VERSION, current):
@@ -347,17 +383,40 @@ def install(directory, tag, digest):
 
 def main(args):
     is_check = args == ["check"]
-    is_install = (len(args) == 3 and args[0] == "install" and args[1].startswith("style-x-")
-                  and matches(VERSION, args[1].removeprefix("style-x-")) and matches(DIGEST, args[2]))
-    if not (is_check or is_install):
-        raise UpdateError("Uso: code-zero-update check | code-zero-update install TAG SHA256")
-    if is_install and os.geteuid() != 0:
+    is_style_install = (len(args) == 3 and args[0] == "install" and args[1].startswith("style-x-")
+                        and matches(VERSION, args[1].removeprefix("style-x-")) and matches(DIGEST, args[2]))
+    is_recover = args == ["recover"]
+    is_platform = (len(args) >= 3 and args[0] in {"install", "plan", "config"}
+                   and args[1].startswith(PLATFORM_PREFIX)
+                   and matches(VERSION, args[1].removeprefix(PLATFORM_PREFIX)) and matches(DIGEST, args[2])
+                   and (args[0] == "plan" or len(args) >= 4 and matches(DIGEST, args[3]))
+                   and len(args) <= 132)
+    if not (is_check or is_style_install or is_platform or is_recover):
+        raise UpdateError("Uso: code-zero-update check | plan TAG SHA256 [OPÇÕES] | install TAG SHA256 [PLANO OPÇÕES] | recover | config TAG SHA256 PLANO [ID=ESCOLHA]")
+    privileged = args[0] in {"install", "recover"}
+    if privileged and os.geteuid() != 0:
         raise UpdateError("A instalação exige autorização do sistema (pkexec).")
-    with tempfile.TemporaryDirectory(prefix="code-zero-update-", dir="/var/tmp" if is_install else None) as tmp:
+    with tempfile.TemporaryDirectory(prefix="code-zero-update-", dir="/var/tmp" if privileged else None) as tmp:
+        directory = Path(tmp)
         if is_check:
-            check(Path(tmp))
+            check(directory)
+        elif is_style_install:
+            install(directory, *args[1:])
         else:
-            install(Path(tmp), *args[1:])
+            implementation, legacy = platform()
+            match args[0]:
+                case "recover":
+                    implementation.recover(legacy, directory)
+                case "install":
+                    implementation.install(legacy, directory, *args[1:4], args[4:])
+                case "config":
+                    implementation.configure(legacy, directory, *args[1:4], args[4:])
+                case "plan":
+                    found = implementation.discover(legacy, directory, tag=args[1], manifest=args[2])
+                    if found is None:
+                        raise UpdateError("Release Code-Zero indisponível.")
+                    signed, release = found
+                    print(json.dumps(implementation.describe(legacy, release, signed, args[3:]), ensure_ascii=False))
 
 
 if __name__ == "__main__":

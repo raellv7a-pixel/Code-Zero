@@ -45,7 +45,7 @@ def trust_certificate(key):
     return fingerprint
 
 
-def replay(argv):
+def replay(argv, *, graphical=False):
     # The only seams are transport, paths and the disposable signing key
     # (when selected). The executable logic, verification and ALPM are real.
     helper = str(ROOT / "usr/bin/code-zero-update")
@@ -57,7 +57,29 @@ def replay(argv):
     if TEST_KEYRING.is_file():
         update.KEYRING = str(TEST_KEYRING)
         update.SIGNER = (ROOT / "lab-test-fingerprint").read_text().strip()
-    update.run = lambda *args: original_run(*(pacman(*args[1:]) if args[0] == PACMAN[0] else args))
+    def run(*args):
+        if args[0] == PACMAN[0]:
+            # The graphical export only needs the read-only local package DB.
+            # Do not require or expose the guest's private Pacman keyring.
+            if graphical:
+                args = ("/usr/bin/pacman", "--config", "/dev/null", "--root", str(ROOT),
+                        "--dbpath", str(ROOT / "var/lib/pacman"), *args[1:])
+            else:
+                args = pacman(*args[1:])
+        return original_run(*args)
+
+    update.run = run
+    if hasattr(update, "platform"):
+        # Same native transaction helper and signed update parser as installed.
+        # Only the Lab can redirect its filesystem roots and signing key.
+        platform, _ = update.platform()
+        platform.STATE = ROOT / "var/lib/code-zero/update-v2"
+        platform.PACMAN_ROOT = ROOT
+        platform.PACMAN_DB = ROOT / "var/lib/pacman"
+        platform.PACMAN_GPG = KEYS
+        platform.PACMAN_LOG = ROOT / "var/log/pacman.log"
+        platform.PACMAN_HOOKS = ROOT / "etc/pacman.d/hooks"
+        platform.NATIVE = ROOT / "usr/lib/code-zero/alpm-transaction"
 
     def fetch(url, dest, limit):
         endpoint, _, query = url.partition("?")
@@ -106,12 +128,19 @@ def inside(action, args):
 
 
 def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "_graphical":
+        args = sys.argv[2:]
+        if (os.geteuid() == 0 or os.environ.get("XDG_RUNTIME_DIR") != "/run/p"
+                or not ROOT.is_mount() or not Path("/assets").is_mount()
+                or args[0] not in {"check", "plan", "config"}):
+            sys.exit("offline graphical Lab permits only unprivileged update review and personal configuration")
+        return replay(args, graphical=True)
     if len(sys.argv) > 2 and sys.argv[1] == "_namespace":
         return inside(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="new disposable directory under checkout/local")
     parser.add_argument("assets", type=Path, help="offline release tree: latest, tagged bundles and releases-N.json")
-    parser.add_argument("action", choices=("init", "trust-test-key", "pacman", "check", "install"))
+    parser.add_argument("action", choices=("init", "trust-test-key", "pacman", "check", "plan", "install", "recover"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root, assets = args.root.resolve(), args.assets.resolve(strict=True)
@@ -137,9 +166,15 @@ def main():
         parser.error("not a private Pacman fixture")
     bindings = ["--bind", root, str(ROOT), "--ro-bind", assets, "/assets",
                 "--ro-bind", Path(__file__).resolve(), "/lab.py"]
+    # Namespace-local only: ALPM must be allowed to chroot into /target and
+    # apply its own network sandbox to scriptlets inside the networkless Lab.
+    privileges = ["--cap-add", "CAP_SYS_ADMIN", "--cap-add", "CAP_SYS_CHROOT"] if action in {
+        "pacman", "install", "recover",
+    } else []
     return subprocess.run([
         "bwrap", "--unshare-user", "--uid", "0", "--gid", "0", "--disable-userns",
         "--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent",
+        *privileges,
         "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
         "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin",
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--dir", "/var/tmp",

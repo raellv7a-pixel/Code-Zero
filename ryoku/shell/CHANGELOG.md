@@ -1,6 +1,9 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **The dock auto-hides over a visible special workspace on its own output.**
+  Hidden scratchpads do not count as occupied or focused, and fullscreen
+  special workspaces get the same treatment as ordinary ones.
 - **Shima's weather matches the launcher (#885).** Shima read wttr.in, whose
   reading can be degrees and an hour off; it now asks Open-Meteo like the
   launcher and keeps wttr.in only as the fallback.

@@ -4,10 +4,10 @@
   <vendor>Code-Zero</vendor>
   <vendor_url>https://github.com/raellv7a-pixel/Code-Zero</vendor_url>
   <action id="org.codezero.stylex.update">
-    <description>Install the signed Style-X update</description>
-    <description xml:lang="pt_BR">Instalar a atualização assinada do Style-X</description>
-    <message>Authentication is required to update Style-X</message>
-    <message xml:lang="pt_BR">Autentique-se para atualizar o Style-X</message>
+    <description>Apply a verified Code-Zero package plan</description>
+    <description xml:lang="pt_BR">Aplicar um plano de pacotes verificado do Code-Zero</description>
+    <message>Authentication is required to install or recover Code-Zero updates</message>
+    <message xml:lang="pt_BR">Autentique-se para instalar ou recuperar atualizações do Code-Zero</message>
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>no</allow_any>

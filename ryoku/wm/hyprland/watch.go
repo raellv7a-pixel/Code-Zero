@@ -329,6 +329,9 @@ func monitorOutputs(mons []hyprMonitor, full bool) []wm.Output {
 			X:               m.X,
 			Y:               m.Y,
 		}
+		if !o.Disabled {
+			o.ActiveSpecialWorkspace = workspaceKey(m.SpecialWorkspace.ID, m.SpecialWorkspace.Name)
+		}
 		if full {
 			o.Transform = m.Transform
 			o.VRR = m.VRR
@@ -415,6 +418,7 @@ func readWorkspaces(mons []hyprMonitor) []wm.Workspace {
 	var raw []struct {
 		ID            int    `json:"id"`
 		Name          string `json:"name"`
+		Type          string `json:"type"`
 		Monitor       string `json:"monitor"`
 		Windows       int    `json:"windows"`
 		HasFullscreen bool   `json:"hasfullscreen"`
@@ -439,14 +443,15 @@ func readWorkspaces(mons []hyprMonitor) []wm.Workspace {
 		} else if parsed, err := strconv.Atoi(w.Name); err == nil && parsed > 0 {
 			index = parsed
 		}
+		special := w.Type == "special" ||
+			(w.Type == "" && (w.Name == "special" || strings.HasPrefix(w.Name, "special:")))
 		list = append(list, wm.Workspace{
-			ID:     key,
-			Name:   w.Name,
-			Output: w.Monitor,
-			Index:  index,
-			Active: active[key],
-			// A negative id is how Hyprland marks a scratchpad workspace.
-			Special:    w.ID < 0 || strings.HasPrefix(w.Name, "special:"),
+			ID:         key,
+			Name:       w.Name,
+			Output:     w.Monitor,
+			Index:      index,
+			Active:     active[key],
+			Special:    special,
 			Windows:    w.Windows,
 			Fullscreen: w.HasFullscreen,
 			Layout:     w.TiledLayout,

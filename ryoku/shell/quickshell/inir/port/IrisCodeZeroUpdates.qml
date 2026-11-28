@@ -18,6 +18,16 @@ Singleton {
     property var release: null
     property string checkError: ""
     property string installError: ""
+    property string planError: ""
+    property string configError: ""
+    property string transactionResult: ""
+    property string transactionError: ""
+    property string installedNotes: ""
+    property var configurationResult: null
+    property var configurationChoices: ({})
+    property var progress: null
+    property bool planReviewed: false
+    property bool restartPending: false
     property string appliedVersion: ""
     property bool shellDaemonApplied: false
     property bool appsApplied: false
@@ -28,13 +38,52 @@ Singleton {
     readonly property bool supported: helperPresent && release?.state !== "unsupported"
     readonly property bool available: release?.state === "available"
     readonly property bool busy: !probeDone || operation.length > 0
+    readonly property bool v2: release?.schema === 2
+    readonly property bool recoveryRequired: v2 && release.state === "recovery"
+    readonly property var packageOperations: v2 ? (release.operations ?? []) : []
+    readonly property var configuration: v2 ? (release.configuration ?? []) : []
+    readonly property bool configurationAvailable: v2 && release.configurationAvailable === true
+    readonly property bool canCheck: helperPresent && !busy && (!appliedVersion || restartPending)
+    readonly property bool packageBlocked: packageOperations.some(entry => entry.selected && entry.action === "blocked")
+    readonly property bool packageSelected: packageOperations.some(entry => entry.selected && entry.action !== "blocked")
+    readonly property bool canInstall: !busy && available && (v2
+        ? planReviewed && packageSelected && !packageBlocked : !appliedVersion)
+    readonly property string installNote: {
+        if (planError) return planError;
+        if (!planReviewed) return "";
+        if (packageBlocked) return Translation.tr("A selected package change is blocked.");
+        if (!packageSelected) return Translation.tr("No package changes selected.");
+        return "";
+    }
+    readonly property bool configurationBlocked: configuration.some(entry => entry.required && entry.state === "conflict")
+    readonly property bool canReviewConfiguration: !busy && !checkError && configurationAvailable
+        && release.configurationPending === true && !configurationBlocked
+    readonly property bool configurationHasSelection: configuration.some(entry => root.choiceValue(entry.id))
+    readonly property bool configurationChoicesReady: configuration.every(entry =>
+        !entry.required || (entry.choices.length ? root.choiceValue(entry.id) : entry.state !== "manual"))
+    readonly property bool canConfigure: canReviewConfiguration && configurationChoicesReady
+    readonly property bool canSkipConfiguration: configurationChoicesReady && !configurationHasSelection
     readonly property int checkEvery: Config.ready
         ? (({ hourly: 3600000, daily: 86400000, weekly: 604800000 })[Config.options?.codeZeroUpdates?.interval ?? "hourly"] ?? 0)
         : 0
     readonly property bool notifyEnabled: Config.ready && (Config.options?.codeZeroUpdates?.notify ?? true)
     readonly property string statusText: {
+        if (operation === "plan") return Translation.tr("Refreshing the signed update plan…");
+        if (operation === "config") return Translation.tr("Applying configuration choices…");
+        if (operation === "transaction" || operation === "recover") return root.progressText();
         if (operation === "install") return Translation.tr("Installing Style-X…");
-        if (operation === "check" || !probeDone) return Translation.tr("Checking for Style-X updates…");
+        if (operation === "check" || operation === "recheck" || !probeDone)
+            return Translation.tr("Checking for Style-X updates…");
+        if (recoveryRequired)
+            return root.errorText(Translation.tr("An interrupted update needs recovery."), checkError);
+        if (checkError && (v2 || restartPending)) return checkError;
+        if (restartPending) {
+            const restart = appliedVersion
+                ? Translation.tr("Style-X %1 was installed. Restart the shell to use it.").arg(appliedVersion)
+                : Translation.tr("Restart the shell to use the installed update.");
+            return appsApplied ? restart + "\n" + Translation.tr("See the release notes to restart updated apps.") : restart;
+        }
+        if (v2 && appsApplied) return Translation.tr("See the release notes to restart updated apps.");
         if (componentsApplied) {
             const instruction = Translation.tr("Components installed. Apply the desktop configuration: %1")
                 .arg("ryoku materialize && ryoku wm act config.reload && ryoku-shell reload");
@@ -47,11 +96,94 @@ Singleton {
         if (checkError) return checkError;
         if (!helperPresent) return Translation.tr("The Style-X update helper is not installed.");
         if (release?.state === "unsupported") return Translation.tr("The signed release channel does not support this installation.");
+        if (v2 && available)
+            return Translation.tr("Style-X installed: %1 · Code-Zero update: %2").arg(release.installed).arg(release.version);
+        if (v2 && release.state === "current")
+            return Translation.tr("Code-Zero is up to date.");
         if (available && release.pilotPending === false && (release.apps?.length || release.components?.length))
             return root.extraUpdatesText();
         if (available) return Translation.tr("Installed: %1 · Available: %2").arg(release.installed).arg(release.version);
         if (release?.state === "current") return Translation.tr("Style-X %1 is up to date.").arg(release.installed);
         return Translation.tr("No update check yet.");
+    }
+
+    function progressText(): string {
+        const step = root.progress;
+        switch (step?.stage) {
+        case "download":
+            const count = Number.isInteger(step.completed) && Number.isInteger(step.total) && step.total > 0
+                ? Translation.tr("Downloading packages (%1 of %2)…").arg(step.completed).arg(step.total)
+                : Translation.tr("Downloading packages…");
+            return step.package ? count + "\n" + step.package : count;
+        case "verified": return Translation.tr("Package downloads verified.");
+        case "prepare": return Translation.tr("Preparing the package transaction…");
+        case "transaction": return Translation.tr("Applying package changes. Do not interrupt the update.");
+        case "done": return Translation.tr("Package transaction finished.");
+        default: return Translation.tr("Waiting for administrator authorization…");
+        }
+    }
+
+    function readProgress(line: string): void {
+        try {
+            const step = JSON.parse(line);
+            if (["download", "verified", "prepare", "transaction", "done"].includes(step?.stage))
+                root.progress = step;
+        } catch (e) {}
+    }
+
+    function optionalIds(): var {
+        return root.packageOperations.filter(entry => entry.selected && !entry.required).map(entry => entry.id);
+    }
+
+    function selectPackage(id: string, selected: bool): void {
+        if (root.busy || !root.v2 || !root.available || !root.planReviewed) return;
+        const entry = root.packageOperations.find(entry => entry.id === id);
+        if (!entry || entry.required || entry.selected === selected) return;
+        const ids = root.optionalIds().filter(value => value !== id);
+        if (selected) ids.push(id);
+        periodic.stop();
+        root.planError = "";
+        root.planReviewed = false;
+        root.operation = "plan";
+        worker.exec([root.helper, "plan", root.release.tag, root.release.digest].concat(ids));
+    }
+
+    function choiceValue(id: string): string {
+        const choice = root.configurationChoices[id];
+        return typeof choice === "string" ? choice : "";
+    }
+
+    function selectConfiguration(id: string, choice: string): void {
+        if (!root.canReviewConfiguration) return;
+        const entry = root.configuration.find(entry => entry.id === id);
+        if (!entry?.choices.includes(choice)) return;
+        const next = Object.assign(Object.create(null), root.configurationChoices);
+        next[id] = root.choiceValue(id) === choice ? "" : choice;
+        root.configurationChoices = next;
+    }
+
+    function applyConfiguration(): void {
+        if (!root.canConfigure) return;
+        const args = root.configuration.filter(entry => root.choiceValue(entry.id))
+            .map(entry => entry.id + "=" + root.choiceValue(entry.id));
+        periodic.stop();
+        root.configError = "";
+        root.configurationResult = null;
+        root.operation = "config";
+        worker.exec([root.helper, "config", root.release.tag, root.release.digest, root.release.configDigest].concat(args));
+    }
+
+    function setRelease(data: var): void {
+        const retained = Object.create(null);
+        if (root.release?.tag === data?.tag && root.release?.configDigest === data?.configDigest) {
+            for (const entry of (data?.configuration ?? [])) {
+                const choice = root.choiceValue(entry.id);
+                if (entry.choices.includes(choice)) retained[entry.id] = choice;
+            }
+        }
+        root.configurationChoices = retained;
+        root.release = data;
+        root.planReviewed = data?.schema === 2 && data.state === "available";
     }
 
     function extraUpdatesText(): string {
@@ -72,7 +204,7 @@ Singleton {
 
     function schedule(): void {
         periodic.stop();
-        if (!root.started || !root.helperPresent || root.busy || root.appliedVersion || !root.checkEvery) return;
+        if (!root.started || !root.canCheck || !root.checkEvery) return;
         const remaining = root.lastCheckedAt ? root.lastCheckedAt + root.checkEvery - Date.now() : 4000;
         periodic.interval = Math.max(1, Math.min(root.checkEvery, remaining));
         periodic.start();
@@ -83,8 +215,8 @@ Singleton {
     }
 
     function beginCheck(manual: bool): void {
-        if (root.busy || !root.helperPresent || root.appliedVersion) return;
-        if (manual) {
+        if (!root.canCheck) return;
+        if (manual && !root.v2) {
             root.installError = "";
             root.appsApplied = false;
             root.componentsApplied = false;
@@ -96,19 +228,92 @@ Singleton {
     }
 
     function install(): void {
-        if (root.busy || !root.available || root.appliedVersion) return;
-        // Display and authorize the same verified manifest; the helper rechecks it as root.
+        if (!root.canInstall) return;
+        // Root independently checks the signed manifest and, for v2, the exact reviewed package plan.
         const shown = root.release;
+        if (root.v2) {
+            root.beginTransaction("transaction",
+                ["install", shown.tag, shown.digest, shown.planDigest].concat(root.optionalIds()));
+        } else {
+            periodic.stop();
+            root.installError = "";
+            root.operation = "install";
+            worker.exec(["/usr/bin/pkexec", root.helper, "install", shown.tag, shown.digest]);
+        }
+    }
+
+    function recover(): void {
+        if (!root.busy && root.recoveryRequired)
+            root.beginTransaction("recover", ["recover"]);
+    }
+
+    function beginTransaction(kind: string, args: var): void {
         periodic.stop();
-        root.installError = "";
-        root.operation = "install";
-        worker.exec(["/usr/bin/pkexec", root.helper, "install", shown.tag, shown.digest]);
+        root.transactionError = "";
+        root.transactionResult = "";
+        root.progress = null;
+        root.operation = kind;
+        transactionWorker.exec(["/usr/bin/pkexec", root.helper].concat(args));
+    }
+
+    function finishTransaction(code: int, normal: bool, error: string): void {
+        const recovering = root.operation === "recover";
+        if (normal && code === 0) {
+            root.installedNotes = root.release.notes || root.installedNotes;
+            root.appsApplied = root.appsApplied || Boolean(root.release.apps?.length);
+            root.shellDaemonApplied = root.shellDaemonApplied || root.release.shellDaemonPending === true;
+            if (root.release.pilotPending === true) {
+                const pilot = root.packageOperations.find(entry => entry.name === "ryoku-style-x-pilot");
+                root.appliedVersion = pilot?.to ?? root.release.installed;
+            }
+            if (root.release.pilotPending === true || root.release.shellDaemonPending === true) root.restartPending = true;
+            root.transactionResult = recovering
+                ? Translation.tr("The interrupted package transaction was recovered.")
+                : Translation.tr("The package transaction completed.");
+            if (error) root.transactionResult += "\n" + error;
+        } else {
+            root.transactionError = normal && code === 126
+                ? Translation.tr("Update authorization was cancelled.")
+                : root.errorText(recovering ? Translation.tr("Could not recover the package transaction.")
+                    : Translation.tr("Could not install the Style-X update."), error);
+        }
+        root.planReviewed = false;
+        root.beginRecheck();
+    }
+
+    function errorText(message: string, error: string): string {
+        return message + (error ? "\n" + error : "");
+    }
+
+    function beginRecheck(): void {
+        root.operation = "recheck";
+        Qt.callLater(() => {
+            // Leave the old process' exit handlers before reusing the query worker.
+            root.operation = "";
+            root.beginCheck(false);
+        });
     }
 
     function decode(text: string): var {
         try {
             const data = JSON.parse(text);
             if (data?.state === "unsupported") return data;
+            if (data?.schema === 2) {
+                if (!["available", "current", "recovery"].includes(data.state) || typeof data.installed !== "string"
+                    || !Array.isArray(data.operations) || !data.operations.every(entry => typeof entry?.id === "string")
+                    || !Array.isArray(data.configuration)
+                    || !data.configuration.every(entry => typeof entry?.id === "string"
+                        && Array.isArray(entry.choices) && entry.choices.every(choice => typeof choice === "string")))
+                    return null;
+                if (data.state === "recovery") return data;
+                if (data.state === "current" && !data.configurationAvailable) return data;
+                const digest = /^[a-f0-9]{64}$/;
+                if (typeof data.version !== "string" || !/^\d+(?:\.\d+)*(?:-\d+)?$/.test(data.version)
+                    || data.tag !== "code-zero-" + data.version || !digest.test(data.digest)
+                    || (data.state === "available" && (!digest.test(data.planDigest) || typeof data.notes !== "string"))
+                    || (data.configurationAvailable && !digest.test(data.configDigest))) return null;
+                return data;
+            }
             if (typeof data?.installed !== "string" || !data.installed) return null;
             if (data.state === "current") return data;
             if (data.state === "available" && typeof data.version === "string"
@@ -122,9 +327,35 @@ Singleton {
     function finish(code: int, normal: bool, output: string, error: string): void {
         if (root.operation === "check") {
             root.lastCheckedAt = Date.now();
-            root.release = normal && code === 0 ? root.decode(output) : null;
-            if (!root.release)
-                root.checkError = Translation.tr("Could not check for Style-X updates.") + (error ? "\n" + error : "");
+            const checked = normal && code === 0 ? root.decode(output) : null;
+            if (checked) {
+                root.setRelease(checked);
+                root.planError = "";
+            } else {
+                // A failed check cannot authorize the old plan or report a new journal state.
+                if (!root.v2) root.setRelease(null);
+                root.planReviewed = false;
+                root.checkError = root.errorText(Translation.tr("Could not check for Style-X updates."), error);
+            }
+        } else if (root.operation === "plan") {
+            const planned = normal && code === 0 ? root.decode(output) : null;
+            if (planned?.schema === 2 && planned.tag === root.release.tag && planned.digest === root.release.digest) {
+                root.setRelease(planned);
+            } else {
+                root.planError = root.errorText(Translation.tr("Could not refresh the plan. Check for updates before installing."), error);
+            }
+        } else if (root.operation === "config") {
+            let applied = null;
+            try {
+                const data = JSON.parse(output);
+                if (data && ["applied", "skipped", "backups"].every(key => Array.isArray(data[key])))
+                    applied = data;
+            } catch (e) {}
+            if (applied) root.configurationResult = applied;
+            if (!normal || code !== 0 || !applied)
+                root.configError = root.errorText(Translation.tr("Could not apply configuration choices."), error);
+            root.beginRecheck();
+            return;
         } else if (root.operation === "install") {
             if (normal && code === 0) {
                 root.shellDaemonApplied = root.release.shellDaemonPending === true;
@@ -134,7 +365,7 @@ Singleton {
                     root.appliedVersion = root.release.version;
                 else if (!root.componentsApplied)
                     root.appsApplied = true;
-                root.release = null;
+                root.setRelease(null);
             } else if (normal && code === 126) {
                 root.installError = Translation.tr("Update authorization was cancelled.");
             } else {
@@ -151,7 +382,7 @@ Singleton {
     }
 
     function restartShell(): void {
-        if (!root.appliedVersion || root.busy) return;
+        if ((!root.appliedVersion && !root.restartPending) || root.busy) return;
         // Both commands must outlive this surface. A replaced daemon binary
         // needs systemd to start it; the old binary can only reload its child.
         Quickshell.execDetached(root.shellDaemonApplied
@@ -170,9 +401,10 @@ Singleton {
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);
         const excerpt = chars.length > 320 ? chars.slice(0, 320).join("") + "…" : notes;
-        const title = root.release.pilotPending === false && (root.release.apps?.length || root.release.components?.length)
-            ? root.extraUpdatesText()
-            : Translation.tr("Style-X %1 is available").arg(root.release.version);
+        const title = root.v2 ? Translation.tr("Code-Zero %1 is available").arg(root.release.version)
+            : root.release.pilotPending === false && (root.release.apps?.length || root.release.components?.length)
+                ? root.extraUpdatesText()
+                : Translation.tr("Style-X %1 is available").arg(root.release.version);
         const action = Translation.tr("Open Prism Updates");
         root.lastNotifiedTag = root.release.tag;
         notifier.exec(["notify-send", "--app-name=Code-Zero", "--icon=system-software-update",
@@ -208,9 +440,25 @@ Singleton {
         stderr: StdioCollector { id: failure }
         onExited: (code, status) => root.finish(code, status === 0, result.text, failure.text.trim())
         // FailedToStart has no exited signal in Quickshell.
-        onRunningChanged: if (!running && root.operation) Qt.callLater(() => {
-            if (!worker.running && root.operation) root.finish(-1, false, "", "");
-        })
+        onRunningChanged: if (!running && ["check", "plan", "config", "install"].includes(root.operation)) {
+            const finished = root.operation;
+            Qt.callLater(() => {
+                if (!worker.running && root.operation === finished) root.finish(-1, false, "", "");
+            });
+        }
+    }
+
+    Process {
+        id: transactionWorker
+        stdout: SplitParser { onRead: line => root.readProgress(line) }
+        stderr: StdioCollector { id: transactionFailure }
+        onExited: (code, status) => root.finishTransaction(code, status === 0, transactionFailure.text.trim())
+        onRunningChanged: if (!running && ["transaction", "recover"].includes(root.operation)) {
+            const finished = root.operation;
+            Qt.callLater(() => {
+                if (!transactionWorker.running && root.operation === finished) root.finishTransaction(-1, false, "");
+            });
+        }
     }
 
     Process {

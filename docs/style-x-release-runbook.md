@@ -2,6 +2,9 @@
 
 **Leitura obrigatória antes de publicar, instalar ou reverter o Style-X.** Este manual é para o mantenedor e para sessões futuras de desenvolvimento. Para quem só quer atualizar a shell, veja [Atualizações do Style-X](style-x-updates.md). Para saber o que já foi verificado nesta máquina, veja o [registro de continuidade](../CODE-ZERO-STATUS.md#canal-de-releases-style-x).
 
+Para a ponte `2.33.87-14` e releases `code-zero-*`, siga também o manual
+[Atualizações da plataforma Code-Zero](code-zero-platform-updates.md).
+
 ## 1. Separe desenvolvimento, release e sessão ativa
 
 | Camada | Fonte de verdade | O que fazer nela |
@@ -64,8 +67,46 @@ preview=release/repo/qa/style-x-preview.py
 python3 "$preview" report
 python3 "$preview" ctl hub open displays
 python3 "$preview" capture monitores-dp2.png
+```
+
+Para mudanças em workspaces especiais, use um Lab novo com `--dual-output`,
+sem janelas abertas. Copie e rode a regressão no ambiente isolado:
+
+```bash
+lab=$(python3 "$preview" report | jq -r .scratch)
+cp tests/ui/style-x-special-workspaces.py "$lab/"
+python3 "$preview" exec python3 /preview/style-x-special-workspaces.py
 python3 "$preview" stop
 ```
+
+As capturas e os eventos Wayland ficam em `$lab/special-workspaces/`. O teste
+cobre a dock com e sem janela, revelação pela borda, transferência entre saídas
+e ciclos de recolher/restaurar com `follow_mouse` 0 e 1. Para homologar um
+pacote, o Lab precisa executar também o provedor e os scripts Hyprland da
+candidata; atualizar só o payload QML do Style-X não leva estas correções.
+O Lab do checkout também fornece `Ryoku.Ui.Singletons.Wm` atualizado. No
+instalado, esse módulo pertence a `ryoku-desktop`, separado do
+`ryoku-desktop-hyprland` (provedor e scripts) e de `ryoku-shell` (supervisor).
+O atualizador da `2.33.87-13` rejeita `ryoku-desktop` no manifesto. Não publique
+uma candidata que dependa desse módulo novo enquanto a base de produção não
+puder recebê-lo pelo fluxo homologado.
+
+**Entrega pendente: workspaces especiais.** O código e a regressão gráfica
+estão no checkout; a `2.33.87-13` não contém essas correções. Depois que o
+novo canal estiver homologado, a primeira candidata com essa entrega deve
+incluir a base QML `ryoku-desktop`, o provedor e os scripts
+`ryoku-desktop-hyprland`, o supervisor `ryoku-shell` que retransmite o estado,
+e a Style-X. Rode a regressão acima com os arquivos dos pacotes instalados
+no Lab antes de propor publicação. Não altere o compositor.
+
+**Limitação upstream: Hyprland 0.57.2.** O toggle nativo do workspace especial
+pode manter o foco de teclado na janela que acabou de ocultar, sobretudo com o
+workspace convencional vazio. No Lab, fechar o Prism voltou a abrir o
+especial. Atualizar a posição do cursor sem deslocá-lo não limpou esse foco.
+Isso é distinto de recolher a janela com `Super+H`, corrigido na integração da
+Code-Zero. O compositor não foi modificado; acompanhe as discussões
+[#10335](https://github.com/hyprwm/Hyprland/discussions/10335) e
+[#16399](https://github.com/hyprwm/Hyprland/discussions/16399) no Hyprland.
 
 Depois de preparar o lote assinado, teste **o mesmo arquivo que será publicado**. No terminal A:
 

@@ -35,6 +35,9 @@ type Output struct {
 	// ActiveWorkspace is Workspace.ID, the same provider-owned key carried by
 	// Window.Workspace and accepted by workspace actions.
 	ActiveWorkspace string `json:"activeWorkspace,omitempty"`
+	// ActiveSpecialWorkspace is the visible overlay's ID, or empty. The
+	// ordinary workspace under it remains ActiveWorkspace.
+	ActiveSpecialWorkspace string `json:"activeSpecialWorkspace,omitempty"`
 	// EDID identity and physical size. Zero make, model and width together mean
 	// no EDID, which is how doctor spots a phantom output.
 	Make          string `json:"make,omitempty"`

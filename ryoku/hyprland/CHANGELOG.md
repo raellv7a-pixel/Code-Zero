@@ -33,6 +33,9 @@
   (`modules/binds.lua`, `modules/ryoshot.lua`).
 
 ### Fixed
+- **Stashing a window with Super+H no longer leaves it focused on an empty
+  desktop.** The move to the scratchpad is silent and refreshes pointer
+  targeting without moving the cursor.
 - **Unplugging the external monitor no longer leaves an invalid layout.** A
   panel turned off in Displays was saved with the 0x0 at -1x-1 placeholder
   Hyprland reports for a disabled output, and the hotplug fallback woke it with

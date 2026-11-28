@@ -10,10 +10,12 @@ readonly fingerprint=E8837C21F19B66BCBE2101CB4953581BDC44A140
 readonly bridge_version=2.33.87-12 migration_version=2.33.87-13
 readonly bridge_tag="style-x-$bridge_version" migration_tag="style-x-$migration_version"
 readonly bridge_shell=1:1.1.1.r6235.g3f4f6ee.czlab-5 migration_shell=1:1.1.1.r6235.g3f4f6ee.czlab-6
+readonly platform_bridge=2.33.87-14
 
 usage() {
   cat <<'EOF'
-Usage: publish-style-x.sh [--bridge] [--publish [--reuse DIR]] COMMIT NOTES_FILE
+Usage: publish-style-x.sh [--bridge | --platform-bridge | --platform VERSION]
+                         [--inputs DIR] [--publish [--reuse DIR]] COMMIT NOTES_FILE
 
 Build and sign the native pilot and any packages pinned for the selected release.
 Without --publish this only produces local artifacts. Use --publish --reuse
@@ -24,6 +26,9 @@ Publish -13 first as a public prerelease; then publish -12 with --bridge to
 make it /latest. Legacy helpers must keep seeing the compatible bridge there.
 For future releases, keep the two migration assets public and /latest frozen.
 The migrated helper discovers newer signed bundles among public prereleases.
+Publish the final v1 bridge with --platform-bridge, then use --platform VERSION
+with the approved release/repo/platform/VERSION.json. Optional --inputs DIR
+supplies signed distribution dependency archives when the plan needs them.
 
 RYOKU_STYLE_X_INIR       local iNiR checkout (default: ../iNiR beside Code-Zero)
 RYOKU_STYLE_X_INIR_HUB   local Hub checkout (default: local/inir-hub in Code-Zero)
@@ -39,10 +44,18 @@ log() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
 publish=false
 bridge=false
 reuse=
+platform_transition=false
+platform_version=
+inputs=
 while (( $# )); do
   case $1 in
     --publish) publish=true; shift ;;
     --bridge) bridge=true; shift ;;
+    --platform-bridge) platform_transition=true; shift ;;
+    --platform|--inputs)
+      (( $# >= 2 )) && [[ -n $2 ]] || die "$1 requires an argument"
+      if [[ $1 == --platform ]]; then platform_version=$2; else inputs=$(realpath -e -- "$2"); fi
+      shift 2 ;;
     --reuse)
       (( $# >= 2 )) && [[ -n $2 ]] || die '--reuse requires an artifact directory'
       reuse=$2; shift 2 ;;
@@ -54,6 +67,10 @@ while (( $# )); do
 done
 (( $# == 2 )) || { usage >&2; exit 2; }
 [[ -z $reuse || $publish == true ]] || die '--reuse requires --publish'
+[[ $bridge == false || ( $platform_transition == false && -z $platform_version ) ]] || die 'incompatible release modes'
+[[ $platform_transition == false || -z $platform_version ]] || die 'incompatible release modes'
+[[ -z $platform_version || $platform_version =~ ^[0-9]+(\.[0-9]+)+-[0-9]+$ ]] || die 'invalid platform release version'
+[[ -z $inputs || -n $platform_version ]] || die '--inputs requires --platform'
 [[ $EUID -ne 0 ]] || die 'run as the release maintainer, not root'
 notes_file=$2
 [[ -f $notes_file ]] || die "not a notes file: $notes_file"
@@ -117,6 +134,43 @@ awk -F: -v key="$fingerprint" '
 
 shopt -s nullglob
 mkdir -- "$scratch/assets"
+if [[ -n $platform_version ]]; then
+  version=$platform_version
+  tag=code-zero-$version
+  package_arch=$(uname -m)
+  prerelease=true
+  make_latest=false
+  pkg=
+  shell_assets=()
+  checkout_revision
+  plan="$worktree/release/repo/platform/$version.json"
+  [[ -f $plan ]] || die "missing committed platform plan: $version.json"
+  if [[ -n $reuse ]]; then
+    reuse=$(realpath -e -- "$reuse")
+    cp -- "$reuse/code-zero.asc" "$scratch/assets/"
+  else
+    keyhome=${CODE_ZERO_RELEASE_GNUPGHOME:-"$HOME/.local/share/code-zero/release-gnupg"}
+    [[ -d $keyhome ]] || die "missing dedicated signing home: $keyhome"
+    gpg_sign=(gpg --no-options --homedir "$keyhome" --batch --no-tty --pinentry-mode ask
+              --local-user "$fingerprint" --digest-algo SHA256)
+  fi
+  inir=$(realpath -e -- "${RYOKU_STYLE_X_INIR:-$root/../iNiR}")
+  hub=$(realpath -e -- "${RYOKU_STYLE_X_INIR_HUB:-$root/local/inir-hub}")
+  srcdest=${SRCDEST:-$root/local/style-x-inputs}
+  mkdir -p -- "$srcdest"
+  srcdest=$(realpath -e -- "$srcdest")
+  (
+    umask 022
+    export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub"
+    python3 -B "$worktree/release/repo/style-x-pilot/prepare_platform.py" \
+      "$revision" "$version" "$plan" "$scratch/notes" "$package_arch" "$worktree" "$scratch/assets" \
+      "$srcdest" "$inputs" "$reuse"
+  ) > "$scratch/manifest.json" || die 'could not prepare platform release'
+  app_assets=()
+  for archive in "$scratch/assets/"*.pkg.tar.zst; do
+    app_assets+=("$archive" "$archive.sig")
+  done
+else
 if [[ -n $reuse ]]; then
   reuse=$(realpath -e -- "$reuse") || die 'artifact directory does not exist'
   old_packages=("$reuse/$package-"*.pkg.tar.zst)
@@ -161,6 +215,7 @@ else
     export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub" SRCDEST="$srcdest"
     export RYOKU_STYLE_X_BRIDGE=0
     if [[ $bridge == true ]]; then RYOKU_STYLE_X_BRIDGE=1; fi
+    if [[ $platform_transition == true ]]; then RYOKU_STYLE_X_BRIDGE=2; fi
     export BUILDDIR="$scratch/build" PKGDEST="$scratch/assets" LOGDEST="$scratch" SRCPKGDEST="$scratch"
     makepkg --nosign --nodeps
   ) || die 'makepkg did not build the pilot from the selected revision'
@@ -180,6 +235,11 @@ if [[ $bridge == true ]]; then
 elif [[ $version != "$migration_version" ]]; then
   (( $(vercmp "$version" "$migration_version") > 0 )) ||
     die "expected $migration_version or newer (use --bridge for $bridge_version)"
+fi
+[[ $platform_transition != true || $version == "$platform_bridge" ]] || die "expected platform bridge $platform_bridge"
+[[ $platform_transition == true || $version != "$platform_bridge" ]] || die "use --platform-bridge for $platform_bridge"
+if [[ $version != "$bridge_version" && $version != "$migration_version" && $version != "$platform_bridge" ]]; then
+  die 'v1 stops at the platform bridge; use --platform for later releases'
 fi
 next_tag=
 prerelease=true
@@ -264,6 +324,26 @@ if [[ $bridge == false ]]; then
   shell_name=ryoku-shell-$shell_pkgver-$shell_pkgrel-$package_arch.pkg.tar.zst
   shell_pkg=$scratch/assets/$shell_name
   if [[ -z $reuse ]]; then
+    if [[ $platform_transition == true ]]; then
+      # The installed -13 helper requires a companion. Reuse the exact signed
+      # -13 supervisor rather than rebuilding the same version with new bytes.
+      source_tag=$migration_tag
+      source_manifest="$scratch/supervisor.asc"
+      curl -qfsSL --proto '=https' --proto-redir '=https' \
+        "https://github.com/$repo/releases/download/$source_tag/code-zero.asc" -o "$source_manifest"
+      "${verify_gpg[@]}" --output "$scratch/supervisor.json" --decrypt "$source_manifest" ||
+        die 'cannot verify the public migration manifest'
+      expected=$(jq -er --arg arch "$package_arch" --arg name "$shell_name" --arg tag "$source_tag" '
+        select(.tag == $tag and .companion[$arch].name == $name) | .companion[$arch].sha256
+      ' "$scratch/supervisor.json") || die 'missing approved supervisor'
+      for asset in "$shell_name" "$shell_name.sig"; do
+        curl -qfsSL --proto '=https' --proto-redir '=https' \
+          "https://github.com/$repo/releases/download/$source_tag/$asset" -o "$scratch/assets/$asset"
+      done
+      printf '%s  %s\n' "$expected" "$shell_pkg" | sha256sum --check --status ||
+        die 'the -13 supervisor does not match its approved release'
+      shell_pkgs=("$shell_pkg")
+    else
     (
       umask 022
       cd -- "$worktree/release/packages/ryoku-shell" || exit 1
@@ -275,6 +355,7 @@ if [[ $bridge == false ]]; then
     mv -- "$scratch/assets/ryoku-shell-$shell_min-$package_arch.pkg.tar.zst" "$shell_pkg" ||
       die 'could not normalize the companion archive name'
     shell_pkgs=("$scratch/assets"/ryoku-shell-*.pkg.tar.zst)
+    fi
   fi
   (( ${#shell_pkgs[@]} == 1 )) && [[ ${shell_pkgs[0]} == "$shell_pkg" ]] ||
     die "expected exactly one companion package: $shell_name"
@@ -307,10 +388,13 @@ jq -cnS --arg package "$package" --arg version "$version" --arg tag "$tag" \
     | if $apps == {} then . else . + {apps:{($arch):$apps}} end
     | if $components == {} then . else . + {components:{($arch):$components}} end' \
   > "$scratch/manifest.json"
+fi
 manifest=$scratch/assets/code-zero.asc
 if [[ -z $reuse ]]; then
-  "${gpg_sign[@]}" --output "$pkg.sig" --detach-sign "$pkg" || die 'could not sign package'
-  if (( ${#shell_assets[@]} )); then
+  if [[ -n $pkg ]]; then
+    "${gpg_sign[@]}" --output "$pkg.sig" --detach-sign "$pkg" || die 'could not sign package'
+  fi
+  if (( ${#shell_assets[@]} )) && [[ $platform_transition == false ]]; then
     "${gpg_sign[@]}" --output "$shell_pkg.sig" --detach-sign "$shell_pkg" || die 'could not sign companion'
   fi
   for ((i=0; i<${#app_assets[@]}; i+=2)); do
@@ -329,7 +413,7 @@ verify_signature() {
     END { exit (bad || count != 1 || !pinned) }
   ' <<< "$status" || die "$label was not signed by $fingerprint"
 }
-verify_signature package --verify "$pkg.sig" "$pkg"
+if [[ -n $pkg ]]; then verify_signature package --verify "$pkg.sig" "$pkg"; fi
 if (( ${#shell_assets[@]} )); then
   verify_signature companion --verify "$shell_pkg.sig" "$shell_pkg"
 fi
@@ -342,7 +426,9 @@ IFS= read -r manifest_header < "$manifest" &&
   die 'code-zero.asc is not a clear-signed message'
 verify_signature manifest --output "$scratch/manifest.verified" --decrypt "$manifest"
 cmp -s -- "$scratch/manifest.json" "$scratch/manifest.verified" || die 'signed manifest does not match the selected commit, notes and package'
-assets=("$manifest" "$pkg" "$pkg.sig" "${shell_assets[@]}" "${app_assets[@]}")
+assets=("$manifest")
+if [[ -n $pkg ]]; then assets+=("$pkg" "$pkg.sig"); fi
+assets+=("${shell_assets[@]}" "${app_assets[@]}")
 asset_names=("${assets[@]##*/}")
 for asset in "${assets[@]}"; do
   case ${asset##*/} in
@@ -371,6 +457,10 @@ host_repo=github.com/$repo
 release_fields=databaseId,tagName,targetCommitish,isDraft,isPrerelease,body,url
 git -C "$root" show "$revision:release/repo/style-x-pilot/code-zero-update" > "$scratch/channel-helper" ||
   die 'selected commit does not contain the Style-X channel helper'
+for module in code_zero_platform.py user_config.py; do
+  git -C "$root" show "$revision:release/repo/style-x-pilot/$module" > "$scratch/$module" ||
+    die "selected revision does not contain $module"
+done
 "${verify_gpg[@]}" --export "$fingerprint" > "$scratch/release.gpg" || die 'could not export the verification keyring'
 mkdir -- "$scratch/channel"
 release_view() { gh release view "$tag" --repo "$host_repo" --json "$release_fields"; }
@@ -406,10 +496,21 @@ try:
         releases = update.live_releases(directory)
         if update.MIGRATION_TAG not in releases:
             raise update.UpdateError(f"{update.MIGRATION_TAG} is missing from the public release list")
+        if wanted.startswith("code-zero-"):
+            bridge = "style-x-" + update.PLATFORM_BOOTSTRAP
+            if update.live_candidate(releases, update.MIGRATION_VERSION) != bridge:
+                raise update.UpdateError(f"The v1 channel must be frozen at {bridge}")
+            update.read_live_release(directory, bridge, releases[bridge])
+            releases = update.live_releases(directory, update.PLATFORM_PREFIX)
+            floor, prefix = "0.0-0", update.PLATFORM_PREFIX
+            if mode == "next" and not releases:
+                sys.exit(0)
+        else:
+            floor, prefix = update.MIGRATION_VERSION, "style-x-"
         if mode == "next":
-            head = update.live_candidate(releases, update.MIGRATION_VERSION)
+            head = update.live_candidate(releases, floor, prefix)
             _, release = update.read_live_release(directory, head, releases[head])
-            if not update.newer(wanted.removeprefix("style-x-"), release["version"]):
+            if not update.newer(wanted.removeprefix(prefix), release["version"]):
                 raise update.UpdateError(f"{wanted} is not newer than the public channel head {head}")
         else:
             if wanted not in releases:
@@ -417,7 +518,7 @@ try:
             signed, _ = update.read_live_release(directory, wanted, releases[wanted])
             if update.sha256(signed) != update.sha256(Path(local_manifest)):
                 raise update.UpdateError(f"public manifest for {wanted} differs from the verified bundle")
-            if mode == "head" and update.live_candidate(releases, update.MIGRATION_VERSION) != wanted:
+            if mode == "head" and update.live_candidate(releases, floor, prefix) != wanted:
                 raise update.UpdateError(f"{wanted} is not the public channel head")
 except (update.UpdateError, OSError, ValueError, subprocess.TimeoutExpired) as error:
     sys.exit(str(error))
@@ -533,7 +634,9 @@ if [[ -z $release ]]; then
   release_type=()
   if [[ $prerelease == true ]]; then release_type+=(--prerelease); fi
   push_revision
-  gh release create "$tag" --repo "$host_repo" --target "$revision" --title "Style-X $version" \
+  local_title="Style-X $version"
+  if [[ -n $platform_version ]]; then local_title="Code-Zero $version"; fi
+  gh release create "$tag" --repo "$host_repo" --target "$revision" --title "$local_title" \
     --notes-file "$scratch/notes" --draft --latest=false "${release_type[@]}" >/dev/null ||
     die 'could not create release draft; retry with --reuse'
   release=$(release_view) || die 'could not read the release draft; retry with --reuse'

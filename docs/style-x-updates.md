@@ -6,7 +6,7 @@ O [canal assinado do Code-Zero](https://github.com/raellv7a-pixel/Code-Zero/rele
 
 Abra **Configurações › Atualizações**. A página mostra a versão instalada, consulta o canal e apresenta as notas da versão assinada. Por padrão, a consulta é feita a cada hora e uma notificação dá acesso à mesma página. É possível mudar a frequência ou desativar os avisos sem mexer na configuração de atualização do sistema.
 
-**Instalar atualização** solicita autorização do sistema e instala somente a versão exibida. Depois, **Reiniciar shell** aplica a nova interface sem logout e sem reiniciar o Hyprland. O canal não faz `pacman -Syu`, não baixa dependências ou scripts remotos e não altera `/etc/pacman.conf`, o repositório local `[ryoku]`, atalhos ou preferências. Outros pacotes seguem seu próprio fluxo. É normal a versão do piloto instalado ficar à frente da cópia no repositório local.
+**Instalar atualização** solicita autorização do sistema e aplica somente o plano exibido. Depois, **Reiniciar shell** aplica a interface sem logout e sem reiniciar o Hyprland. O canal não faz `pacman -Syu` nem altera `/etc/pacman.conf` ou o repositório local `[ryoku]`. O canal da plataforma pode incluir dependências ausentes no lote assinado; não baixa pacotes não declarados. Configurações pessoais são revisadas separadamente. É normal o piloto instalado ficar à frente da cópia no repositório local.
 
 Quem está na `2.33.87-11` precisa primeiro da ponte `2.33.87-12`. Reinicie a
 shell depois de instalar a ponte e consulte novamente no Prism: a
@@ -17,11 +17,12 @@ alternativo nas notas da ponte: revise a saída de `code-zero-update check`,
 autorize exatamente a tag e o digest mostrados e reinicie o serviço somente
 depois de confirmar a instalação.
 
-Quem já tem a `2.33.87-13` ou uma versão posterior recebe as próximas
-atualizações pelo Prism normalmente. Em GitHub Releases, **Latest**
-continua mostrando a `-12` para os clientes antigos; as novas versões
-oficiais aparecem como pré-releases públicas. O Prism só oferece uma
-versão depois de conferir seu manifesto assinado e a publicação do lote.
+Quem já tem a `2.33.87-13` recebe a candidata assinada `2.33.87-14` quando
+ela for publicada. Essa ponte instala o atualizador da plataforma sem trocar
+o supervisor nem exigir pacotes novos. Depois de reiniciar a shell, as futuras
+releases `code-zero-*` mostram a lista exata de pacotes, as opções e uma etapa
+separada para mudanças em configurações pessoais. **Latest** continua em
+`-12` para clientes antigos. Consulte o [manual da plataforma](code-zero-platform-updates.md).
 Uma consulta incompleta ou inválida é erro, não confirmação de que a
 shell está em dia.
 

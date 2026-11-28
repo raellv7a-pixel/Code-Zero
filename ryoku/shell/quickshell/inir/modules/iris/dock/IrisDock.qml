@@ -328,11 +328,8 @@ Item {
                 && windowHover.point.position.y >= hitArea.y
                 && windowHover.point.position.y < hitArea.y + hitArea.height
             HoverHandler { id: windowHover }
-            readonly property bool workspaceEmpty: {
-                if (!root.revealOnEmpty || !root.windowWorkspaceMap) return false
-                const active = (WorkspaceService.allWorkspaces ?? []).find(ws => ws.output === root.screen?.name && ws.is_active)
-                return active !== undefined && !(WorkspaceService.windows ?? []).some(w => w.workspace_id === active.id)
-            }
+            readonly property bool workspaceEmpty: root.revealOnEmpty
+                && Ui.Wm.outputWorkspaceIsEmpty(root.screen?.name ?? "")
             readonly property bool editingDock: GlobalStates.irisEdit && GlobalStates.irisEditTarget === "dock"
             readonly property bool focusedOutput: (root.screen?.name ?? "") === (GlobalStates.focusedScreen?.name ?? "")
             readonly property bool askedShown: GlobalStates.irisDockShown && window.focusedOutput

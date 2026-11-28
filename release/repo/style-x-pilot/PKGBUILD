@@ -1,13 +1,14 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=13
+pkgrel=15
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
 license=('GPL-3.0-or-later' 'LGPL-3.0-only' 'OFL-1.1')
-_shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-6
+_shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-7
 _bridge_revision=
+_public_migration=6c511fa17701f4425fd087e28ef3316854e3e6bf
 case ${RYOKU_STYLE_X_BRIDGE:-0} in
     0) _input_pins=$(< "$startdir/../style-x-inputs.tsv") ;;
     1)
@@ -18,10 +19,22 @@ case ${RYOKU_STYLE_X_BRIDGE:-0} in
         _input_pins=$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$startdir" \
             show "$_bridge_revision:release/repo/style-x-inputs.tsv") || return 1
         ;;
-    *) printf 'RYOKU_STYLE_X_BRIDGE must be 0 or 1.\n' >&2; return 1 ;;
+    2)
+        # Last v1-channel tag. Keep the -13 UI runtime/base ABI, but install
+        # the v2 helper and its Prism page. Never require new packages here.
+        pkgrel=14
+        _shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-6
+        _bridge_revision=$_public_migration
+        _input_pins=$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$startdir" \
+            show "$_bridge_revision:release/repo/style-x-inputs.tsv") || return 1
+        ;;
+    *) printf 'RYOKU_STYLE_X_BRIDGE must be 0 (platform), 1 (legacy bridge), or 2 (platform bridge).\n' >&2; return 1 ;;
 esac
 depends=("ryoku-shell>=$_shell_min" 'ryoku-shell-recording-profile=1' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
-makedepends=('git' 'jq' 'patch' 'rsync' 'unzip')
+if [[ ${RYOKU_STYLE_X_BRIDGE:-0} != 1 ]]; then
+    depends+=('pacman' 'libalpm.so')
+fi
+makedepends=('git' 'jq' 'patch' 'rsync' 'unzip' 'gcc' 'pkgconf')
 options=('!strip')
 source=()
 sha256sums=()
@@ -58,14 +71,25 @@ build() (
             ryoku/shell/quickshell/{inir,ryoshot,shell/modules/wallpaper} \
             ryoku/shell/quickshell/shell/services/{Clipboard.qml,Recorder.qml,Polkit.qml,SessionActions.qml,lib/screens.js} |
             tar -x --no-same-owner -C "$source_root" || return 1
+        if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 2 ]]; then
+            install -m644 "$checkout/ryoku/shell/quickshell/inir/port/"{IrisCodeZeroUpdates,IrisUpdateSettings,IrisReleaseNotes}.qml \
+                "$source_root/ryoku/shell/quickshell/inir/port/" || return 1
+            install -m644 "$checkout/ryoku/shell/quickshell/inir/port/pt_BR/port.json" \
+                "$source_root/ryoku/shell/quickshell/inir/port/pt_BR/" || return 1
+        fi
     fi
     "$source_root/release/repo/assemble-style-x.sh" "$srcdir/style-x" \
         "${RYOKU_STYLE_X_INIR:-$checkout/../iNiR}" \
         "${RYOKU_STYLE_X_INIR_HUB:-$checkout/local/inir-hub}" "$srcdir" || return 1
-    if [[ -n $_bridge_revision ]]; then
-        # Only the signed-update UI changes; the old daemon still owns the runtime lifecycle.
-        install -m644 "$checkout/ryoku/shell/quickshell/inir/port/IrisCodeZeroUpdates.qml" \
-            "$srcdir/style-x/ryokuPort/IrisCodeZeroUpdates.qml"
+    if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 1 ]]; then
+        # Preserve the exact legacy bridge UI rather than taking a new helper.
+        GIT_NO_REPLACE_OBJECTS=1 git -C "$checkout" show \
+            "$_public_migration:ryoku/shell/quickshell/inir/port/IrisCodeZeroUpdates.qml" \
+            > "$srcdir/style-x/ryokuPort/IrisCodeZeroUpdates.qml" || return 1
+    else
+        cc -std=c11 -O2 -Wall -Wextra -Werror $CPPFLAGS $CFLAGS $LDFLAGS \
+            "$startdir/alpm-transaction.c" -o "$srcdir/alpm-transaction" \
+            $(pkg-config --cflags --libs libalpm) || return 1
     fi
 )
 
@@ -84,9 +108,20 @@ package() {
     for font in "$srcdir/style-x"/{assets/fonts/*,modules/iris/assets/fonts/*,ryokuPort/fonts}/*.ttf; do
         ln -s "../../../../opt/ryoku/style-x/${font#"$srcdir/style-x/"}" "$target/${font##*/}"
     done
-    install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
-    install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
-        "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
+    if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 1 ]]; then
+        GIT_NO_REPLACE_OBJECTS=1 git -C "$startdir" show \
+            "$_public_migration:release/repo/style-x-pilot/code-zero-update" > "$srcdir/code-zero-update" || return 1
+        install -Dm755 "$srcdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
+        GIT_NO_REPLACE_OBJECTS=1 git -C "$startdir" show \
+            "$_public_migration:release/repo/style-x-pilot/org.codezero.stylex.update.policy" > "$srcdir/legacy.policy" || return 1
+        install -Dm644 "$srcdir/legacy.policy" "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
+    else
+        install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
+        install -Dm755 "$srcdir/alpm-transaction" "$pkgdir/usr/lib/code-zero/alpm-transaction"
+        install -m644 "$startdir/"{code_zero_platform,user_config}.py "$pkgdir/usr/lib/code-zero/"
+        install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
+            "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
+    fi
     install -d "$pkgdir/usr/share/code-zero"
     gpg --batch --yes --dearmor --output "$pkgdir/usr/share/code-zero/release.gpg" "$startdir/release-key.asc"
 }

@@ -111,6 +111,26 @@ Singleton {
         return null;
     }
 
+    function activeSpecialWorkspace(name) {
+        const output = root.outputByName(name);
+        if (!output || output.disabled === true)
+            return "";
+        // Some providers describe the overlay in Workspace.Active instead.
+        return output.activeSpecialWorkspace
+            || root.workspaces.find(ws => ws.special && ws.active && ws.output === name)?.id
+            || "";
+    }
+
+    function outputWorkspaceIsEmpty(name) {
+        if (!root.caps.windowWorkspaceMap)
+            return false;
+        const ordinary = root.workspaces.find(ws => !ws.special && ws.active && ws.output === name);
+        if (!ordinary)
+            return false;
+        const special = root.activeSpecialWorkspace(name);
+        return !root.windows.some(w => w.workspace === ordinary.id || (special && w.workspace === special));
+    }
+
     // The compositor's scale factor for an output, so a surface can convert
     // its logical rectangle back to physical pixels. 1 until the daemon has
     // reported that output.
@@ -199,8 +219,11 @@ Singleton {
         return null;
     }
 
-    // True when the workspace shown on `name` holds a fullscreen window.
+    // Both the ordinary workspace and a visible special overlay can be fullscreen.
     function outputHasFullscreen(name) {
+        const special = root.activeSpecialWorkspace(name);
+        if (special && root.workspaceById(special)?.fullscreen === true)
+            return true;
         const o = root.outputByName(name);
         if (!o || !o.activeWorkspace)
             return false;
@@ -268,7 +291,7 @@ Singleton {
     readonly property var _focusedCandidate: {
         const list = root.windows;
         for (let i = 0; i < list.length; i++)
-            if (list[i].toplevel && list[i].toplevel.activated)
+            if (list[i].toplevel?.activated && root._windowIsShown(list[i]))
                 return list[i];
         for (let i = 0; i < list.length; i++)
             if (list[i].focusOrder === 0 && root._windowIsShown(list[i]))
@@ -276,13 +299,14 @@ Singleton {
         return null;
     }
 
-    // False only when the compositor reports the window's workspace and its
-    // output's shown workspace and they differ.
+    // With provider workspace metadata, a stale toplevel activation must not
+    // make a hidden window look focused in the shell.
     function _windowIsShown(w) {
         const o = root.outputByName(w.output);
         if (!o || !o.activeWorkspace || !w.workspace)
             return true;
-        return root._wsId(w.workspace) === root._wsId(o.activeWorkspace);
+        const key = root._wsId(w.workspace);
+        return key === root._wsId(o.activeWorkspace) || key === root.activeSpecialWorkspace(w.output);
     }
 
     // windows rebuilds every object on any title change, so the focused one is

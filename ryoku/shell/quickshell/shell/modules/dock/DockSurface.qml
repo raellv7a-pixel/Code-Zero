@@ -76,11 +76,8 @@ PanelWindow {
     readonly property bool monFullscreen: Wm.outputHasFullscreen(dock.screen ? dock.screen.name : "")
     readonly property bool pointerInside: band.hovered || peekHover.hovered
     readonly property string screenName: dock.screen ? dock.screen.name : ""
-    readonly property bool workspaceEmpty: {
-        if (!Dock.cfg("revealOnEmpty", true)) return false;
-        const active = (Wm.workspaces ?? []).find(ws => ws.active && ws.output === dock.screenName);
-        return active !== undefined && !(Wm.windows ?? []).some(w => w.workspace === active.id);
-    }
+    readonly property bool workspaceEmpty: Dock.cfg("revealOnEmpty", true)
+        && Wm.outputWorkspaceIsEmpty(dock.screenName)
     readonly property bool menuHere: Dock.menuOpen && Dock.menuScreen === dock.screenName
     readonly property bool revealed: {
         // The editor is showing this dock's settings page: it holds open.

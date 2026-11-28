@@ -200,6 +200,18 @@ def sandbox(run, *, signature=None, host_wayland=None):
     if installed.is_symlink():
         argv += ["--ro-bind", installed / "opt/ryoku", "/opt/ryoku",
                  "--ro-bind", installed / "usr/bin", "/installed/bin"]
+        for source, target in (
+            ("usr/lib/qt6/qml", "/installed/qml"),
+            ("usr/lib/code-zero", "/installed/lib/code-zero"),
+            ("usr/share/ryoku/config", "/installed/config"),
+        ):
+            if (installed / source).is_dir():
+                argv += ["--ro-bind", installed / source, target]
+        offline = run / "scratch/release-assets"
+        if offline.is_symlink() and signature:
+            argv += ["--ro-bind", installed, "/target", "--ro-bind", offline, "/assets",
+                     "--ro-bind", REPO / "release/repo/qa/style-x-pacman-lab.py", "/preview/pacman-lab.py",
+                     "--ro-bind", run / "home/.local/bin/code-zero-update", "/usr/bin/code-zero-update"]
     if (run / "lab").is_file():
         argv += ["--ro-bind", REPO / "system/hardware/audio", "/checkout/system/hardware/audio"]
     if (run / "scratch/pilot/launch").is_file():
@@ -210,6 +222,8 @@ def sandbox(run, *, signature=None, host_wayland=None):
     path = "/home/preview/.local/bin:/build/bin:/usr/bin" if (run / "lab").is_file() else "/build/bin:/usr/bin"
     if installed.is_symlink():
         path = "/installed/bin:" + path
+    if (run / "scratch/release-assets").is_symlink():
+        path = "/home/preview/.local/bin:" + path
     env = {
         "PATH": path, "LANG": "C.UTF-8", "HOME": "/home/preview",
         "XDG_CONFIG_HOME": "/home/preview/.config", "XDG_DATA_HOME": "/home/preview/.local/share",
@@ -224,6 +238,10 @@ def sandbox(run, *, signature=None, host_wayland=None):
         "HYPRLAND_NO_SD_VARS": "1", "HYPRLAND_NO_SD_NOTIFY": "1", "HYPRLAND_NO_SD_TARGET": "1",
         "RYOGAMI_SHELL_QML": "/checkout/ryoku/shell/ryogami/picker/shell.qml",
     }
+    if installed.is_symlink() and (installed / "usr/lib/qt6/qml").is_dir():
+        env["QML_IMPORT_PATH"] = "/installed/qml:/build/qml"
+    if installed.is_symlink() and (installed / "usr/share/ryoku/config").is_dir():
+        env["RYOKU_CONFIG_BASE"] = "/installed/config"
     if (run / "lab").is_file():
         env["PULSE_SERVER"] = f"unix:{NESTED_RUNTIME}/pulse/native"
         env["GSK_RENDERER"] = "gl"
@@ -524,7 +542,7 @@ def unpack_artifact(artifact, scratch, *, pilot=False):
         payload.rename(scratch / ("pilot" if pilot else "upstream"))
 
 
-def run_preview(compositor_only, upstream, language, resume, artifact, pilot, installed, lab, *, dual_output):
+def run_preview(compositor_only, upstream, language, resume, artifact, pilot, installed, lab, *, dual_output, release_assets):
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     wayland = runtime / os.environ.get("WAYLAND_DISPLAY", "")
     host_sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
@@ -563,6 +581,11 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, in
                     "var/log/pacman.log"))):
                 raise PreviewError("--installed-root requires a Pacman fixture below the checkout's local/")
             (run / "scratch/installed").symlink_to(root, target_is_directory=True)
+        if release_assets:
+            offline = release_assets.resolve(strict=True)
+            if not offline.is_relative_to(REPO / "local") or not (offline / "releases-1.json").is_file():
+                raise PreviewError("--release-assets requires an offline release tree below the checkout's local/")
+            (run / "scratch/release-assets").symlink_to(offline, target_is_directory=True)
         for folder in (".config/hypr", ".config/ryoku", ".local/share", ".local/state", ".cache"):
             (run / "home" / folder).mkdir(parents=True)
         if upstream:
@@ -581,12 +604,18 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, in
         else:
             save_json(run / "home/.config/ryoku/shell.json", settings)
         (hypr / "hyprland.lua").write_text(LAB_HYPR_CONFIG if lab else HYPR_CONFIG)
-        modules = REPO / "ryoku/hyprland/modules"
+        installed_hypr = root / "usr/share/ryoku/config/hypr" if installed else None
+        hypr_source = installed_hypr if installed_hypr and installed_hypr.is_dir() else REPO / "ryoku/hyprland"
+        modules = hypr_source / "modules"
         if lab:
             shutil.copytree(modules, hypr / "modules", dirs_exist_ok=True)
-            shutil.copytree(REPO / "ryoku/hyprland/scripts", hypr / "scripts", dirs_exist_ok=True)
+            shutil.copytree(hypr_source / "scripts", hypr / "scripts", dirs_exist_ok=True)
             bins = run / "home/.local/bin"
             bins.mkdir()
+            if release_assets:
+                replay = bins / "code-zero-update"
+                replay.write_text("#!/usr/bin/sh\nexec /usr/bin/python3 -IB /preview/pacman-lab.py _graphical \"$@\"\n")
+                replay.chmod(0o755)
             for name in ("ryoku-app", "ryoku-cmd-ryoshot", "ryoku-cmd-record"):
                 (bins / name).symlink_to(f"/checkout/ryoku/shell/scripts/{name}")
             configs = run / "home/.config/quickshell"
@@ -691,7 +720,12 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, in
                     | {"backend": m.get("hardwareDetails", {}).get("backend")}
                     for m in outputs
                 ],
-                "provider": None if compositor_only else "checkout ryoku-wm-hyprland",
+                "provider": None if compositor_only else (
+                    "installed ryoku-wm-hyprland" if installed and (root / "usr/bin/ryoku-wm-hyprland").is_file()
+                    else "checkout ryoku-wm-hyprland"),
+                "qmlBase": "installed" if installed and (root / "usr/lib/qt6/qml/Ryoku/Ui/Singletons/Wm.qml").is_file()
+                    else "checkout",
+                "hyprlandIntegration": "installed" if installed and hypr_source == installed_hypr else "checkout",
                 "scratch": str(run / "scratch"), "capture": "only by explicit capture command",
                 "resumedFrom": resume, "artifact": str(artifact.resolve()) if artifact else None,
                 "pilotPackage": str(pilot.resolve()) if pilot else None,
@@ -787,6 +821,7 @@ def main():
     runtime.add_argument("--installed-root", type=Path, help="mount Pacman fixture paths and supervise its installed binary in the Lab")
     launch.add_argument("--desktop-lab", action="store_true", help="load desktop compositor modules and run private audio and portal services")
     launch.add_argument("--dual-output", action="store_true", help="add a headless display to the isolated nested session")
+    launch.add_argument("--release-assets", type=Path, help="review signed offline releases in an --installed-root Lab")
     seed = launch.add_mutually_exclusive_group()
     seed.add_argument("--language", help="seed the preview's isolated shell language (for example, pt_BR)")
     seed.add_argument("--resume", help="copy configuration from a stopped isolated run (run-…)")
@@ -807,10 +842,12 @@ def main():
         upstream = opts.upstream or any((opts.artifact, opts.pilot, opts.installed_root))
         if opts.desktop_lab and not upstream:
             parser.error("--desktop-lab requires --upstream, --artifact, --pilot or --installed-root")
+        if opts.release_assets and not opts.installed_root:
+            parser.error("--release-assets requires --installed-root")
         signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
         run_preview(opts.compositor_only, upstream, opts.language, opts.resume, opts.artifact, opts.pilot,
                     opts.installed_root, opts.desktop_lab or bool(opts.pilot or opts.installed_root),
-                    dual_output=opts.dual_output)
+                    dual_output=opts.dual_output, release_assets=opts.release_assets)
         return 0
     if opts.mode == "pack":
         pack_artifact(opts.destination)

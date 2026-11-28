@@ -1,0 +1,5 @@
+Ponte para as atualizações do Code-Zero
+
+A ponte preserva o runtime Style-X e o supervisor compatíveis com a 2.33.87-13. Instala o atualizador que entende o novo canal assinado, sem instalar dependências, alterar preferências ou reiniciar o compositor.
+
+Depois de confirmar a instalação, reinicie apenas a shell e consulte novamente em Configurações → Atualizações. O novo canal mostra o plano de pacotes e, separadamente, as mudanças de configuração. Quem vem de uma versão anterior ainda deve passar pelas etapas 2.33.87-12 e 2.33.87-13. Não desative a verificação de assinaturas.

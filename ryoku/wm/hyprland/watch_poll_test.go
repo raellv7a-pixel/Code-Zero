@@ -70,6 +70,62 @@ func TestGeometryPollFollowsVisibleFloatingWindow(t *testing.T) {
 	awaitGeometryQuery(t, queries)
 }
 
+func TestActiveSpecialWorkspaceFollowsOutput(t *testing.T) {
+	monitors := `[
+		{"id":0,"name":"DP-1","width":1920,"height":1080,"activeWorkspace":{"id":1,"name":"1"},
+		 "specialWorkspace":{"type":"special","name":"special:scratch"}},
+		{"id":1,"name":"DP-2","width":1920,"height":1080,"activeWorkspace":{"id":2,"name":"2"}}
+	]`
+	restore := stubCtl(t, func(args ...string) ([]byte, error) {
+		switch args[0] {
+		case "monitors":
+			return []byte(monitors), nil
+		case "workspaces":
+			return []byte(`[{"id":1,"name":"1","monitor":"DP-1"},
+				{"id":2,"name":"2","monitor":"DP-2"},
+				{"type":"special","name":"special:scratch","monitor":"DP-1","windows":1},
+				{"type":"named","name":"project","monitor":"DP-2","windows":1}]`), nil
+		case "clients":
+			return []byte(`[]`), nil
+		default:
+			t.Fatalf("unexpected query %v", args)
+			return nil, nil
+		}
+	})
+	defer restore()
+
+	state := newWatchState(func(wm.Frame) {}, func(wm.FrameKind) bool { return true })
+	check := func(left, right string) {
+		t.Helper()
+		out := state.last[wm.FrameOutputs].Outputs
+		if len(out) != 2 ||
+			out[0].Name != "DP-1" || out[0].ActiveWorkspace != "1" || out[0].ActiveSpecialWorkspace != left ||
+			out[1].Name != "DP-2" || out[1].ActiveWorkspace != "2" || out[1].ActiveSpecialWorkspace != right {
+			t.Fatalf("outputs = %+v, want scratchpad visibility %q / %q", out, left, right)
+		}
+	}
+	state.refresh(refreshOutputs | refreshWorkspaces)
+	check("special:scratch", "")
+	workspaces := state.last[wm.FrameWorkspaces].Workspaces
+	if len(workspaces) != 4 || !workspaces[2].Special || workspaces[2].Active || workspaces[3].Special {
+		t.Fatalf("special workspace must not replace the ordinary active workspace: %+v", workspaces)
+	}
+
+	monitors = `[
+		{"id":0,"name":"DP-1","width":1920,"height":1080,"activeWorkspace":{"id":1,"name":"1"}},
+		{"id":1,"name":"DP-2","width":1920,"height":1080,"activeWorkspace":{"id":2,"name":"2"},
+		 "specialWorkspace":{"type":"special","name":"special:scratch"}}
+	]`
+	state.refresh(state.event("activespecialv2>>special:scratch,special:scratch,DP-2"))
+	check("", "special:scratch")
+	monitors = `[
+		{"id":0,"name":"DP-1","width":1920,"height":1080,"activeWorkspace":{"id":1,"name":"1"}},
+		{"id":1,"name":"DP-2","width":1920,"height":1080,"activeWorkspace":{"id":2,"name":"2"},"specialWorkspace":{"name":""}}
+	]`
+	state.refresh(state.event("activespecialv2>>,,DP-2"))
+	check("", "")
+}
+
 func writeWatchEvent(t *testing.T, conn net.Conn, event string) {
 	t.Helper()
 	if _, err := io.WriteString(conn, event); err != nil {

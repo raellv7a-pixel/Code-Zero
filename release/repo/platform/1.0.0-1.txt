@@ -1,0 +1,6 @@
+Atualizações do Code-Zero e workspaces especiais
+
+• O Prism mostra o lote assinado, as operações por pacote e as mudanças de configuração em etapas separadas. Uma transação interrompida pode retomar o mesmo lote sem baixar uma versão diferente.
+• Super+H recolhe a janela sem deixar o teclado nela. A dock passa a respeitar janelas de workspaces especiais visíveis, apenas na saída correspondente.
+• Depois da instalação, revise a etapa obrigatória de configuração. A cópia do script Hyprland usada pelos atalhos deve ser materializada sem sobrescrever seus arquivos pessoais; a página indica quando há conflito. Reinicie somente a shell para ativar o supervisor novo.
+• O toggle nativo do Hyprland 0.57.2 ainda pode voltar a abrir um especial após fechar um painel. Isso é upstream; este lote não altera o compositor.

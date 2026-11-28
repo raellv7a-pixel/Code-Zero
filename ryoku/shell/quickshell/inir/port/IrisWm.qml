@@ -24,10 +24,7 @@ Singleton {
     readonly property string keyboardLayout: Wm.keyboardLayout
 
     function workspaceIsEmpty(outputName: string): bool {
-        if (!root.windowWorkspaceMap)
-            return false;
-        const active = root.allWorkspaces.find(ws => ws.output === outputName && ws.is_active);
-        return active !== undefined && !root.windows.some(window => window.workspace_id === active.id);
+        return root.ready && Wm.outputWorkspaceIsEmpty(outputName);
     }
     readonly property string focusedWorkspaceId: String(Wm.focusedWorkspace?.id ?? "")
 
@@ -66,7 +63,7 @@ Singleton {
                 output: window.output,
                 is_active: focused,
                 is_focused: focused,
-                is_activated: focused || handle?.activated === true,
+                is_activated: focused,
                 is_urgent: handle?.urgent === true,
                 is_floating: window.floating,
                 is_fullscreen: handle?.fullscreen === true,

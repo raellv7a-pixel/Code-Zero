@@ -123,24 +123,34 @@ case "$cmd" in
     ;;
   hide)
     require_scratchpad
-    ws=$(hyprctl activewindow -j 2>/dev/null | jq -r '.workspace.name // empty' || true)
-    [[ -z $ws ]] && exit 0
-    back=$(active_ws)
-    [[ $back -lt 1 ]] && exit 0
-    if [[ $ws == special:* ]]; then
-      # activeworkspace reports the normal workspace under an open overlay, which
-      # is where the window came from. Not silent: following it restores focus.
-      hyprctl dispatch "hl.dsp.window.move({ workspace = $back })" >/dev/null
-    else
-      # No float/resize/centre: rewriting geometry would return a tiled window as
-      # a centred float instead of to its slot.
-      hyprctl dispatch "hl.dsp.window.move({ workspace = \"special:$SCRATCH\", silent = true })" >/dev/null
-      # A silent move still drags focus into the scratchpad, which shows it. Undo
-      # both, or the window stays on screen and typing goes somewhere invisible.
-      [[ $(special_ws) == "special:$SCRATCH" ]] &&
-        hyprctl dispatch "hl.dsp.workspace.toggle_special(\"$SCRATCH\")" >/dev/null
-      hyprctl dispatch "hl.dsp.focus({ workspace = $back })" >/dev/null
-    fi
+    # Leave focus selection to the silent move, including when no window
+    # remains. `silent = true` is not a field the Lua dispatcher reads.
+    hyprctl eval "
+      local monitor, window = hl.get_active_monitor(), hl.get_active_window()
+      local back = monitor and monitor.active_workspace
+      local source = window and window.workspace
+      if not back or not source or not window.visible then return end
+      if source.special then
+        hl.dispatch(hl.dsp.window.move({ workspace = back, window = window }))
+        return
+      end
+
+      local scratch = 'special:$SCRATCH'
+      local overlay = monitor.active_special_workspace
+      if overlay and overlay.addressable_name == scratch then
+        hl.dispatch(hl.dsp.workspace.toggle_special('$SCRATCH'))
+      end
+      hl.dispatch(hl.dsp.window.move({ workspace = scratch, window = window, follow = false }))
+
+      -- Keyboard focus can be correct while the seat still targets the
+      -- moved surface. Re-hit-test at the exact cursor position, only on
+      -- this output; the compositor still owns its focus and grab policy.
+      if window.workspace and window.workspace.addressable_name == scratch
+          and hl.get_monitor_at_cursor() == monitor then
+        local p = hl.get_cursor_pos()
+        hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y }))
+      end
+    " >/dev/null
     ;;
   scratch)
     require_scratchpad
@@ -161,8 +171,9 @@ case "$cmd" in
       addr=$(hyprctl clients -j 2>/dev/null | jq -r --argjson ws "$back" \
         'map(select(.workspace.id == $ws)) | sort_by(.focusHistoryID) | .[0].address // empty' \
         || true)
-      [[ -n $addr ]] &&
+      if [[ -n $addr ]]; then
         hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null
+      fi
     fi
     ;;
   *)

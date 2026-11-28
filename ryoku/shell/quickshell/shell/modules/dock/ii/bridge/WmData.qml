@@ -12,25 +12,15 @@ Singleton {
 
     readonly property var outputs: {
         const nativeOutputs = Wm.outputs || [];
-        const workspaces = Wm.workspaces || [];
         const result = [];
         for (let i = 0; i < nativeOutputs.length; i++) {
             const output = nativeOutputs[i];
-            let specialName = "";
-            for (let j = 0; j < workspaces.length; j++) {
-                const workspace = workspaces[j];
-                if (workspace.special === true && workspace.active === true
-                        && (workspace.output === "" || workspace.output === output.name)) {
-                    specialName = workspace.name;
-                    break;
-                }
-            }
             result.push({
                 "name": output.name,
                 "model": output.model ?? "",
                 "make": output.make ?? "",
                 "activeWorkspace": { "id": output.activeWorkspace ?? "" },
-                "specialWorkspace": { "name": specialName }
+                "specialWorkspace": { "name": Wm.activeSpecialWorkspace(output.name) }
             });
         }
         return result;

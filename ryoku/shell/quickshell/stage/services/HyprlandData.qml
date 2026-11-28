@@ -19,25 +19,15 @@ Singleton {
     // special workspace shown over the desktop (name "" when none).
     readonly property var monitors: {
         const outs = Wm.outputs || [];
-        const ws = Wm.workspaces || [];
         const out = [];
         for (let i = 0; i < outs.length; i++) {
             const o = outs[i];
-            let specialName = "";
-            for (let j = 0; j < ws.length; j++) {
-                const w = ws[j];
-                if (w.special === true && w.active === true
-                        && (w.output === "" || w.output === o.name)) {
-                    specialName = w.name;
-                    break;
-                }
-            }
             out.push({
                 "name": o.name,
                 "model": o.model ?? "",
                 "make": o.make ?? "",
                 "activeWorkspace": { "id": o.activeWorkspace ?? "" },
-                "specialWorkspace": { "name": specialName }
+                "specialWorkspace": { "name": Wm.activeSpecialWorkspace(o.name) }
             });
         }
         return out;
