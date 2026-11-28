@@ -26,6 +26,15 @@ ou resolver um conflito manualmente, use **Verificar** no Prism para atualizar
 o estado. Se o usuário saltar releases, o lote de destino precisa incluir as
 operações e migrações ainda exigidas pela base mais antiga suportada.
 
+Um estado pessoal ilegível impede revisar ou aplicar configurações, mas não
+bloqueia a instalação de pacotes nem oculta uma recuperação disponível.
+No Lab, `--resume` com `--release-assets` preserva os scripts e o registro
+de materialização da instalação anterior para validar essa transição.
+Migrações JSON usam os mesmos locks da shell e do Hub para não competir com
+um salvamento em curso. Preferências cujo editor não tem um lock compartilhado,
+como o perfil QML independente da Style-X, são tratadas como instruções
+manuais, sem escrita automática.
+
 ## Falha e recuperação
 
 - Rede, pacote adulterado, versão incompatível ou plano alterado antes da transação: corrija a causa e consulte novamente. Não use `--overwrite`, `--nodeps`, nem desative assinaturas.

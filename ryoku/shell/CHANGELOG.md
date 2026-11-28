@@ -1,6 +1,8 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **PolicyKit distinguishes cancelling from failing authentication.** Prism
+  shows that the update was cancelled when the user dismisses its prompt.
 - **The dock auto-hides over a visible special workspace on its own output.**
   Hidden scratchpads do not count as occupied or focused, and fullscreen
   special workspaces get the same treatment as ordinary ones.

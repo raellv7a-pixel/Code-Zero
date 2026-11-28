@@ -1,7 +1,8 @@
 """Unprivileged, declarative changes to an existing Ryoku configuration."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from decimal import Decimal, InvalidOperation
+import fcntl
 import hashlib
 import json
 import math
@@ -14,7 +15,6 @@ from typing import NamedTuple
 
 
 SHELL = "ryoku/shell.json"
-PILOT = "ryoku/style-x/config.json"
 DESKTOP = "ryoku/desktop.json"
 
 # A path allowlist alone is not sufficient: these stores also control updates,
@@ -38,7 +38,6 @@ PREFERENCES = {
         "notifications.show_images": bool,
         **{f"inir.{key}": domain for key, domain in IRIS_PREFERENCES.items()},
     },
-    PILOT: IRIS_PREFERENCES,
     DESKTOP: {
         "desktop.appearance.gapsIn": int,
         "desktop.appearance.gapsOut": int,
@@ -51,6 +50,9 @@ PREFERENCES = {
         "desktop.cursor.size": int,
     },
 }
+# Match the existing desktop writers. The standalone Style-X QML preference
+# file has no shared lock, so changes to it must be presented as manual.
+PREFERENCE_LOCKS = {SHELL: "ryoku/shell.json.lock", DESKTOP: "ryoku/.desktop.lock"}
 MATERIALIZE_TREES = ("hypr/modules/", "hypr/scripts/")
 MATERIALIZED = "ryoku/materialized"
 FILE_LIMIT = 2 * 1024 * 1024
@@ -188,6 +190,23 @@ def _parent(path, *, create=False):
         yield fd
     finally:
         os.close(fd)
+
+
+@contextmanager
+def _preference_lock(path):
+    with _parent(path, create=True) as parent:
+        fd = os.open(path.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                raise ValueError(f"unsafe preference lock: {path}")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError(f"preferences are being saved; review again: {path}") from error
+            yield
+        finally:
+            os.close(fd)
 
 
 class _Image(NamedTuple):
@@ -474,12 +493,13 @@ def apply(rules, digest, choices, config_home=None, state_home=None, base=None):
         raise ValueError("config migrations must run as the desktop user, never as root")
     validate(rules)
     config, state, base = _roots(config_home, state_home, base)
+    if not isinstance(choices, dict) or not choices.keys() <= {rule["id"] for rule in rules}:
+        raise ValueError("config migration choices must be an object keyed by migration ID")
+    locks = ExitStack()
     try:
         plan, stores, receipt_path, receipt, decisions = _inspect(rules, config, state, base)
         if not isinstance(digest, str) or digest != plan["digest"]:
             raise ValueError("config migration preview changed; review it again")
-        if not isinstance(choices, dict) or not choices.keys() <= {rule["id"] for rule in rules}:
-            raise ValueError("config migration choices must be an object keyed by migration ID")
         applied, skipped, backups = [], [], []
         updated = {}
         new_decisions = decisions.copy()
@@ -515,6 +535,12 @@ def apply(rules, digest, choices, config_home=None, state_home=None, base=None):
         if any(len(body) > FILE_LIMIT for body in writes.values()) or (ledger_body and len(ledger_body) > FILE_LIMIT):
             raise ValueError("config migration output is too large")
 
+        for rel in sorted(updated):
+            locks.enter_context(_preference_lock(config / PREFERENCE_LOCKS[rel]))
+        for rel in updated:
+            if _read(config / rel) != stores[rel][0]:
+                raise ValueError(f"config changed since review: {config / rel}")
+
         backup_root = state / "code-zero/config-backups" / secrets.token_hex(16) if updated else None
         for rel in updated:
             original = stores[rel][0]
@@ -529,3 +555,5 @@ def apply(rules, digest, choices, config_home=None, state_home=None, base=None):
         return {"applied": applied, "skipped": skipped, "backups": backups}
     except OSError as exc:
         raise ValueError(f"could not write config migration or backup: {exc}") from exc
+    finally:
+        locks.close()

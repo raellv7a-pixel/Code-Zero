@@ -80,6 +80,7 @@ class PlatformLab(unittest.TestCase):
         cls.retained = cls.package(RETAINED, "1.0-1", f"depend = {LEGACY}")
         cls.addition = cls.package(ADDITION, "1.0-1", f"depend = {CORE}>=2.0",
                                    f"conflict = {LEGACY}", f"replaces = {LEGACY}", f"provides = {LEGACY}")
+        cls.replacement = cls.package(ADDITION, "1.1-1")
         cls.optional = cls.package(OPTIONAL)
         cls.if_installed = cls.package(IF_INSTALLED)
         cls.missing = cls.package(MISSING, "1.0-1", f"depend = {UNAVAILABLE}>=2")
@@ -212,6 +213,16 @@ class PlatformLab(unittest.TestCase):
         self.assert_packages(installed=(self.platform, self.core), absent=(IF_INSTALLED, OPTIONAL))
         self.assertEqual(self.check()["installed"], PLATFORM)
         self.assertEqual((self.state / "accepted.asc").read_bytes(), (bundle / "code-zero.asc").read_bytes())
+
+    def test_existing_replacement_and_retirement_share_a_transaction(self):
+        replacement = self.replacement
+        self.pacman_install(replacement, self.legacy)
+        self.publish(dict(replacement, replaces=[LEGACY]))
+        plan = self.check()
+        self.assert_operations(plan, **{ADDITION: ("replace", True, True, [LEGACY])})
+        events = self.install(plan)
+        self.assertEqual([event["package"] for event in events if event["stage"] == "verified"], [ADDITION])
+        self.assert_packages(installed=(replacement,), absent=(LEGACY,))
 
     def test_reviewed_changes_and_optional_selection(self):
         self.pacman_install(self.core, self.legacy, self.obsolete, self.retained)

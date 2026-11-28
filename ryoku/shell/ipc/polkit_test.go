@@ -136,6 +136,48 @@ func TestPolkitConverseCancel(t *testing.T) {
 	}
 }
 
+func TestPolkitCancelReportsDismissalToAuthority(t *testing.T) {
+	useFakeHelper(t, fakePolkitHelper(t, "read u\nread c\nprintf 'PAM_PROMPT_ECHO_OFF Password: \\n'\nread pw\n"))
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := strconv.ParseUint(account.Uid, 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &polkitAgent{}
+	result := make(chan *dbus.Error, 1)
+	go func() {
+		result <- a.BeginAuthentication("update", "Authorize update", "", nil, "cookie", []polkitIdentity{
+			{Kind: "unix-user", Details: map[string]dbus.Variant{"uid": dbus.MakeVariant(uint32(uid))}},
+		})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		a.mu.Lock()
+		prompt := a.state.Prompt
+		a.mu.Unlock()
+		if prompt != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			a.cancelCurrent()
+			t.Fatal("PAM did not start the password prompt")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	a.cancelCurrent()
+	select {
+	case got := <-result:
+		if got == nil || got.Name != "org.freedesktop.PolicyKit1.Error.Cancelled" {
+			t.Fatalf("PolicyKit received %v instead of dismissal", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelling did not end the authentication")
+	}
+}
+
 // pam_fprintd narrates the scan through PAM messages; the agent surfaces a
 // "scanning" fingerprint state on the "place your finger" info, so the reader
 // animation appears exactly when PAM is asking for a touch.

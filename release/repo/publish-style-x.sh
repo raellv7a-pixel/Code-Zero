@@ -148,20 +148,21 @@ if [[ -n $platform_version ]]; then
   if [[ -n $reuse ]]; then
     reuse=$(realpath -e -- "$reuse")
     cp -- "$reuse/code-zero.asc" "$scratch/assets/"
+    srcdest=
   else
     keyhome=${CODE_ZERO_RELEASE_GNUPGHOME:-"$HOME/.local/share/code-zero/release-gnupg"}
     [[ -d $keyhome ]] || die "missing dedicated signing home: $keyhome"
     gpg_sign=(gpg --no-options --homedir "$keyhome" --batch --no-tty --pinentry-mode ask
               --local-user "$fingerprint" --digest-algo SHA256)
+    inir=$(realpath -e -- "${RYOKU_STYLE_X_INIR:-$root/../iNiR}")
+    hub=$(realpath -e -- "${RYOKU_STYLE_X_INIR_HUB:-$root/local/inir-hub}")
+    export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub"
+    srcdest=${SRCDEST:-$root/local/style-x-inputs}
+    mkdir -p -- "$srcdest"
+    srcdest=$(realpath -e -- "$srcdest")
   fi
-  inir=$(realpath -e -- "${RYOKU_STYLE_X_INIR:-$root/../iNiR}")
-  hub=$(realpath -e -- "${RYOKU_STYLE_X_INIR_HUB:-$root/local/inir-hub}")
-  srcdest=${SRCDEST:-$root/local/style-x-inputs}
-  mkdir -p -- "$srcdest"
-  srcdest=$(realpath -e -- "$srcdest")
   (
     umask 022
-    export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub"
     python3 -B "$worktree/release/repo/style-x-pilot/prepare_platform.py" \
       "$revision" "$version" "$plan" "$scratch/notes" "$package_arch" "$worktree" "$scratch/assets" \
       "$srcdest" "$inputs" "$reuse"
@@ -527,12 +528,12 @@ PY
 
 check_channel() {
   read_latest
-  case $version in
-    "$migration_version")
+  case $tag in
+    "$migration_tag")
       [[ $latest == style-x-2.33.87-11 || $latest == "$bridge_tag" ]] ||
         die "expected the current compatible Style-X release at /latest before publishing $tag"
       ;;
-    "$bridge_version")
+    "$bridge_tag")
       [[ $latest == style-x-2.33.87-11 ]] ||
         die "expected style-x-2.33.87-11 at /latest before publishing the bridge"
       ;;
@@ -651,7 +652,7 @@ if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
     read_latest
     [[ $latest == "$bridge_tag" ]] || die "published bridge is not at /latest: $latest"
   elif [[ $prerelease == true ]]; then
-    if [[ $version == "$migration_version" ]]; then
+    if [[ $tag == "$migration_tag" ]]; then
       check_channel
     else
       read_latest
@@ -679,7 +680,7 @@ jq -e --arg tag "$tag" --argjson prerelease "$prerelease" \
   '.draft == false and .tag_name == $tag and .prerelease == $prerelease' <<< "$published" >/dev/null ||
   die 'GitHub did not confirm publication'
 assert_tag_target required
-if [[ $bridge == true || $version != "$migration_version" ]]; then
+if [[ $bridge == true || $tag != "$migration_tag" ]]; then
   read_latest
   [[ $latest == "$bridge_tag" ]] || die "expected /latest to remain $bridge_tag after publication"
 fi

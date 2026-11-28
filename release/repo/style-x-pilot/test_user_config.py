@@ -1,4 +1,5 @@
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import user_config as migrations
 ABSENT = {"present": False}
 WORKSPACE = "hypr/scripts/ryoku-workspace"
 BINDS = "hypr/modules/binds.lua"
+PILOT_PREFS = "ryoku/style-x/config.json"
 
 
 def present(value):
@@ -69,7 +71,7 @@ class UserConfigTest(unittest.TestCase):
             dict(good, before=present(float("nan"))), dict(good, after=present(1)),
             dict(good, after=present({"command": "sh"})), dict(good, shell="echo unexpected"),
             dict(good, key=["codeZeroUpdates", "notify"]), dict(good, key=["general"]),
-            dict(good, path=migrations.PILOT, key=["panelFamily"]),
+            dict(good, path=PILOT_PREFS, key=["iris", "bar", "notch"]),
             dict(good, path=migrations.DESKTOP, key=["desktop", "keybinds", "launch", "command"]),
             dict(good, path=migrations.DESKTOP, key=["desktop", "autostart"]),
             action("materialize", "hypr/user.lua"), action("materialize", "quickshell/a.qml"),
@@ -320,19 +322,26 @@ class UserConfigTest(unittest.TestCase):
         backups = list((self.state / "code-zero/config-backups").glob("*/ryoku/shell.json"))
         self.assertEqual([backup.read_bytes() for backup in backups], [original])
 
-    def test_pilot_and_desktop_stores_remain_separate(self):
-        pilot = self.put(self.config / migrations.PILOT, b'{"panelFamily":"iris","iris":{"bar":{"layout":"island"}}}')
-        desktop = self.put(self.config / migrations.DESKTOP, b'{"desktop":{"appearance":{"gapsIn":8}}}')
-        layout = json_rule("layout", path=migrations.PILOT, key=("iris", "bar", "layout"),
-                           before=present("island"), after=present("full"))
+    def test_existing_preference_writer_lock_blocks_migration(self):
+        desktop = self.config / migrations.DESKTOP
         gaps = json_rule("gaps", path=migrations.DESKTOP, key=("desktop", "appearance", "gapsIn"),
                          before=present(8), after=present(12))
-        plan = self.preview(layout, gaps)
-        result = self.apply([layout, gaps], plan, {"layout": "apply", "gaps": "apply"})
-        self.assertEqual(result["applied"], ["layout", "gaps"])
-        self.assertEqual(len(result["backups"]), 2)
-        self.assertEqual(json.loads(pilot.read_bytes()), {"panelFamily": "iris", "iris": {"bar": {"layout": "full"}}})
-        self.assertEqual(json.loads(desktop.read_bytes()), {"desktop": {"appearance": {"gapsIn": 12}}})
+        for path, key, rule, original, expected in (
+            (desktop, "ryoku/.desktop.lock", gaps,
+             {"desktop": {"appearance": {"gapsIn": 8}}}, {"desktop": {"appearance": {"gapsIn": 12}}}),
+            (self.shell, "ryoku/shell.json.lock", json_rule(),
+             {"general": {"clock_format_24_h": False}}, {"general": {"clock_format_24_h": True}}),
+        ):
+            with self.subTest(path=path):
+                self.put(path, json.dumps(original).encode())
+                plan = self.preview(rule)
+                with (self.config / key).open("ab") as writer:
+                    fcntl.flock(writer.fileno(), fcntl.LOCK_EX)
+                    with self.assertRaisesRegex(ValueError, "preferences are being saved"):
+                        self.apply([rule], plan, {rule["id"]: "apply"})
+                    self.assertEqual(json.loads(path.read_bytes()), original)
+                self.apply([rule], plan, {rule["id"]: "apply"})
+                self.assertEqual(json.loads(path.read_bytes()), expected)
 
 
 if __name__ == "__main__":

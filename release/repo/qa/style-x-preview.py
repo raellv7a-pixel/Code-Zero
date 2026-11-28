@@ -601,6 +601,12 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, in
             settings["language"] = language
         if previous:
             shutil.copytree(previous / "home/.config", run / "home/.config", dirs_exist_ok=True, symlinks=True)
+            if release_assets:
+                state = Path("home/.local/state/ryoku/materialized")
+                record = previous / state
+                if record.exists() or record.is_symlink():
+                    (run / state).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(record, run / state, follow_symlinks=False)
         else:
             save_json(run / "home/.config/ryoku/shell.json", settings)
         (hypr / "hyprland.lua").write_text(LAB_HYPR_CONFIG if lab else HYPR_CONFIG)
@@ -608,8 +614,12 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, in
         hypr_source = installed_hypr if installed_hypr and installed_hypr.is_dir() else REPO / "ryoku/hyprland"
         modules = hypr_source / "modules"
         if lab:
-            shutil.copytree(modules, hypr / "modules", dirs_exist_ok=True)
-            shutil.copytree(hypr_source / "scripts", hypr / "scripts", dirs_exist_ok=True)
+            # A release review must see the user's old managed files until
+            # they actually materialize the candidate. Fresh behavior tests
+            # still run against the scripts and modules in the chosen package.
+            if not (previous and release_assets):
+                shutil.copytree(modules, hypr / "modules", dirs_exist_ok=True)
+                shutil.copytree(hypr_source / "scripts", hypr / "scripts", dirs_exist_ok=True)
             bins = run / "home/.local/bin"
             bins.mkdir()
             if release_assets:

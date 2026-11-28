@@ -47,6 +47,7 @@ const (
 	polkitAgentIface     = "org.freedesktop.PolicyKit1.AuthenticationAgent"
 	polkitAgentPath      = "/org/freedesktop/PolicyKit1/AuthenticationAgent"
 	polkitErrorFailed    = "org.freedesktop.PolicyKit1.Error.Failed"
+	polkitErrorCancelled = "org.freedesktop.PolicyKit1.Error.Cancelled"
 
 	polkitMaxAttempts = 3
 
@@ -290,7 +291,7 @@ func (a *polkitAgent) BeginAuthentication(actionID, message, iconName string, de
 	for attempt := range polkitMaxAttempts {
 		ok, cancelled, err := a.converse(username, cookie, p)
 		if cancelled {
-			return dbus.NewError(polkitErrorFailed, []interface{}{polkitCancelled})
+			return dbus.NewError(polkitErrorCancelled, []interface{}{polkitCancelled})
 		}
 		if err != nil {
 			log.Printf("ryoku-shell: polkit conversation: %v", err)

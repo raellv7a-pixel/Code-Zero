@@ -29,6 +29,7 @@ Loader {
         switch (state) {
         case "ready": return Translation.tr("Ready");
         case "manual": return Translation.tr("Manual action required");
+        case "waiting": return Translation.tr("Pending package installation");
         case "conflict": return Translation.tr("Conflict");
         case "applied": return Translation.tr("Applied");
         case "kept": return Translation.tr("Kept");
@@ -198,7 +199,9 @@ Loader {
             }
             Detail {
                 width: parent.width
-                text: root.updates.configError || (root.updates.configurationResult ? Translation.tr("Configuration choices saved.") : "")
+                text: root.updates.release?.configurationError
+                    ? Translation.tr("Could not review personal configuration.") + "\n" + root.updates.release.configurationError
+                    : root.updates.configError || (root.updates.configurationResult ? Translation.tr("Configuration choices saved.") : "")
             }
             Detail {
                 width: parent.width

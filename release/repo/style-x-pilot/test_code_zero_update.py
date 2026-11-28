@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -367,6 +368,65 @@ class SignedReleaseTest(unittest.TestCase):
             self.manifest["components"] = {"x86_64": {"ryotunes": music}}
             with self.assertRaises(update.UpdateError):
                 update.read_release(path, self.sign(self.manifest, path))
+
+    def test_personal_state_failure_does_not_hide_signed_package_plan_or_recovery(self):
+        platform, _ = update.platform()
+        plan = {
+            "packages": [{"package": update.PACKAGE, "name": f"{update.PACKAGE}-2.33.87-15-x86_64.pkg.tar.zst",
+                          "version": "2.33.87-15", "size": 500, "sha256": "0" * 64, "role": "owned",
+                          "mode": "required", "description": "New pilot"}],
+            "remove": [],
+            "configuration": [{"id": "workspace", "kind": "materialize", "required": True,
+                               "title": "Review workspace script", "description": "Keep your overrides.",
+                               "paths": ["hypr/scripts/ryoku-workspace"]}],
+        }
+        manifest = {"schema": 2, "tag": "code-zero-1.0.0-1", "version": "1.0.0-1", "revision": "a" * 40,
+                    "notes": "New pilot", "plans": {"x86_64": plan}}
+        signed = self.sign(manifest)
+        system = self.temp / "system"
+        system.mkdir()
+        state = self.temp / "personal-state"
+        config, base = self.temp / "config", self.temp / "base"
+        for root in (config, base):
+            workspace = root / "hypr/scripts/ryoku-workspace"
+            workspace.parent.mkdir(parents=True)
+            workspace.write_bytes(b"current shipped script")
+        asset = plan["packages"][0]
+        assets = [{"name": signed.name, "state": "uploaded", "size": signed.stat().st_size},
+                  {"name": asset["name"], "state": "uploaded", "size": asset["size"]},
+                  {"name": asset["name"] + ".sig", "state": "uploaded", "size": 119}]
+        tag = manifest["tag"]
+        entry = {"tag_name": tag, "draft": False, "prerelease": True, "assets": assets}
+        installed = {update.PACKAGE: "2.33.87-14"}
+        original_run = update.run
+
+        def run(*args):
+            if args == ("/usr/bin/pacman", "-Q"):
+                return f"{update.PACKAGE} 2.33.87-14\n".encode()
+            return original_run(*args)
+
+        environment = {"XDG_STATE_HOME": str(state), "XDG_CONFIG_HOME": str(config), "RYOKU_CONFIG_BASE": str(base)}
+        with patch.object(platform, "STATE", system), patch.dict(os.environ, environment), \
+                patch.object(update, "run", side_effect=run):
+            waiting, _ = self.run_check(installed, pages=([entry],), manifests={tag: signed})
+            self.assertEqual(waiting["configuration"][0]["state"], "waiting")
+            self.assertTrue(waiting["configurationPending"])
+            self.assertFalse(waiting["configurationAvailable"])
+            state.symlink_to(system, target_is_directory=True)
+            available, _ = self.run_check(installed, pages=([entry],), manifests={tag: signed})
+            self.assertEqual(available["state"], "available")
+            self.assertEqual([row["name"] for row in available["operations"]], [update.PACKAGE])
+            self.assertEqual(available["planDigest"], waiting["planDigest"])
+            self.assertTrue(available["configurationPending"])
+            self.assertFalse(available["configurationAvailable"])
+            self.assertIn("cannot inspect config migration state", available["configurationError"])
+            (system / "staged.asc").write_bytes(signed.read_bytes())
+            (system / "journal.json").write_text(json.dumps(
+                {"phase": "interrupted", "add": {update.PACKAGE: {"asset": asset, "from": "2.33.87-14"}}}))
+            recovering, requests = self.run_check(installed)
+            self.assertEqual(recovering["state"], "recovery")
+            self.assertTrue(recovering["pilotPending"])
+            self.assertEqual(requests, [])
 
     def test_package_signature_covers_the_archive_bytes(self):
         package = self.temp / "style-x.pkg.tar.zst"

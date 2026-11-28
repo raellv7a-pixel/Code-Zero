@@ -271,6 +271,7 @@ Singleton {
                 ? Translation.tr("The interrupted package transaction was recovered.")
                 : Translation.tr("The package transaction completed.");
             if (error) root.transactionResult += "\n" + error;
+            if (recovering) root.setRelease(null);
         } else {
             root.transactionError = normal && code === 126
                 ? Translation.tr("Update authorization was cancelled.")

@@ -44,7 +44,7 @@ Singleton {
         { section: "updates", group: "Status", path: "ryoku.updates.configuration", label: "Configuration changes",
             kind: "list", glyph: "settings", fullWidth: true, summary: false,
             view: Qt.resolvedUrl("IrisReleaseNotes.qml"), updateView: "configuration",
-            showIf: () => Boolean(IrisCodeZeroUpdates.configuration.length
+            showIf: () => Boolean(IrisCodeZeroUpdates.configuration.length || IrisCodeZeroUpdates.release?.configurationError
                 || IrisCodeZeroUpdates.configurationResult || IrisCodeZeroUpdates.configError) },
         { section: "updates", group: "Status", path: "ryoku.updates.restart", label: "Restart the shell",
             description: "Start using the installed version without restarting the compositor.",

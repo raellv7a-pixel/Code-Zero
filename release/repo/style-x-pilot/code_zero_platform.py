@@ -146,8 +146,9 @@ def make_plan(legacy, release, arch, installed, optional):
                      "required": mode != "optional", "selected": selected,
                      "description": entry["description"], "replaces": replaces})
         if selected and action != "blocked":
-            if order > 0:
-                add[name] = {"asset": entry, "from": old or "-"}
+            # Reinstall a same-version replacement rather than retiring its
+            # predecessor without checking the replacement under the ALPM lock.
+            add[name] = {"asset": entry, "from": old or "-"}
             for pkg in replaces:
                 remove[pkg] = installed[pkg]
     for entry in plan["remove"]:
@@ -196,8 +197,20 @@ def describe(legacy, release, signed, optional):
     recovery = outstanding and outstanding["phase"] in ("transaction", "interrupted")
     plan = release["plans"].get(os.uname().machine)
     rules = plan["configuration"] if plan else []
-    config = user_config.preview(rules)
-    pending = any(row["state"] not in {"applied", "kept", "acknowledged"} for row in config["rows"])
+    required_packages = any(row["required"] for row in rows)
+    config = {"rows": [], "digest": ""}
+    config_error = ""
+    if rules and not recovery:
+        try:
+            config = user_config.preview(rules)
+        except ValueError as error:
+            # A broken personal store must not hide the signed package plan.
+            config_error = str(error)
+    if required_packages:
+        for rule, row in zip(rules, config["rows"]):
+            if rule["kind"] == "materialize" and row["state"] == "applied":
+                row.update(state="waiting", detail="")
+    pending = bool(config_error) or any(row["state"] not in {"applied", "kept", "acknowledged"} for row in config["rows"])
     if recovery:
         add = outstanding["add"]
     state = "recovery" if recovery else "unsupported" if not plan else "available" if rows else "current"
@@ -206,7 +219,8 @@ def describe(legacy, release, signed, optional):
             "operations": rows, "planDigest": exact, "shellDaemonPending": SHELL in add,
             "pilotPending": PILOT in add, "apps": [], "components": [], "configuration": config["rows"],
             "configDigest": config["digest"], "configurationPending": pending,
-            "configurationAvailable": not recovery and not any(r["required"] for r in rows) and bool(rules),
+            "configurationAvailable": bool(rules) and not (recovery or config_error or required_packages),
+            "configurationError": config_error,
             "recovery": ("Uma transação anterior pode estar incompleta. Recupere o lote assinado já verificado."
                          if recovery else "")}
 
@@ -396,8 +410,9 @@ def configure(legacy, directory, tag, manifest, config_digest, selections):
     require(found is not None, "Release de configuração indisponível.")
     signed, release = found
     description = describe(legacy, release, signed, [])
-    require(description["tag"] == tag and description["digest"] == manifest and description["configurationAvailable"],
-            "Instale os pacotes obrigatórios da release antes de aplicar as configurações.")
+    require(description["tag"] == tag and description["digest"] == manifest, "A release de configuração mudou.")
+    require(not description["configurationError"], description["configurationError"])
+    require(description["configurationAvailable"], "Instale os pacotes obrigatórios da release antes de aplicar as configurações.")
     choices = dict(item.split("=", 1) for item in selections)
     require(len(choices) == len(selections), "Escolha duplicada para a mesma configuração.")
     rules = release["plans"][os.uname().machine]["configuration"]
