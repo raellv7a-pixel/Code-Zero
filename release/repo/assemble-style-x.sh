@@ -127,6 +127,9 @@ install -m 644 -- "$port/Shelf.qml" "$payload/services/deferred/Shelf.qml"
 install -d -- "$payload/ryokuPort/vitals" "$payload/scripts/style-x-vitals"
 install -m 644 -- "$port/vitals/"{*.qml,qmldir,Format.js} "$payload/ryokuPort/vitals/"
 install -m 644 -- "$port/vitals/"{sample,hardware_metrics,io_metrics}.py "$payload/scripts/style-x-vitals/"
+install -d -- "$payload/ryokuPort/weather"
+install -m 644 -- "$port/weather/"{*.qml,qmldir} "$payload/ryokuPort/weather/"
+install -m 644 -- "$port/weather/Forecast.js" "$payload/services/IslandForecast.js"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Clipboard.qml" "$payload/ryokuPort/RyokuClipboard.qml"
 install -d -- "$payload/ryokuPort/lib"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Recorder.qml" "$payload/ryokuPort/RyokuRecorder.qml"
@@ -453,11 +456,12 @@ patch("bar/IrisBar.qml", [
                 return TaskbarApps.togglePin(appId) ? "pin requested" : "unpin requested"'''),
 ])
 patch("bar/IrisIsland.qml", [
-    ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\n"),
+    ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\nimport qs.ryokuPort.weather\n"),
     ('Translation.tr("Recording saved"), root.clockText(root.lastRecordingSeconds)',
      'Translation.tr("Recording ended"), root.clockText(root.lastRecordingSeconds)'),
     ('''            : (root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d''',
      '''            : (root.effectivePage === "vitals" ? Math.max(680, root.pageWidth)
+                : root.effectivePage === "weather" ? Math.max(800, root.pageWidth)
                 : root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d'''),
     ('''                            asynchronous: !cardPage.current
                             sourceComponent: Flickable {
@@ -476,13 +480,23 @@ patch("bar/IrisIsland.qml", [
                                     onNavigate: root.expanded = false
                                 }
                             }''', '''                            asynchronous: !cardPage.current
-                            sourceComponent: cardPage.name === "vitals" ? vitalsPage : standardCard
+                            sourceComponent: cardPage.name === "vitals" ? vitalsPage
+                                : cardPage.name === "weather" ? weatherPage : standardCard
                             Component {
                                 id: vitalsPage
                                 VitalsPage {
                                     width: cardLoader.width
                                     monitoring: cardPage.current && root.visualExpanded
                                     availableHeight: Math.max(0, (root.targetScreen?.height ?? 720) - 160 * root.d)
+                                    plateRadius: IrisStyle.concentric(chassis.openRadius, root.padding, IrisStyle.radiusRow)
+                                }
+                            }
+                            Component {
+                                id: weatherPage
+                                WeatherIslandPage {
+                                    width: cardLoader.width
+                                    pageActive: cardPage.current && root.visualExpanded
+                                    availableHeight: Math.max(0, (root.targetScreen?.height ?? 720) - 150 * root.d)
                                     plateRadius: IrisStyle.concentric(chassis.openRadius, root.padding, IrisStyle.radiusRow)
                                 }
                             }
@@ -1771,7 +1785,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

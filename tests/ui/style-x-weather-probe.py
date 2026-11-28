@@ -37,6 +37,7 @@ import qs.services
 ShellRoot {
     id: root
     property int phase: 0
+    property double cachedUpdate: 0
     property double initialUpdate: 0
 
     function require(ok, message) {
@@ -56,12 +57,25 @@ ShellRoot {
         onTriggered: {
             if (!Weather.hasData) return
             if (root.phase === 0) {
+                if (!Weather.airQuality.available) return
+                root.require(Weather.airQuality.aqi === "14" && Weather.airQuality.scale === "EAQI", "air quality source was not normalized")
                 root.require(Weather.data.temp === "0°C" && Weather.data.uv === "" && Weather.data.humidity === "", "real zero and missing metrics")
-                root.require(Weather.data.hourly.length === 2 && Weather.data.hourly[0].label === "03:00"
+                root.require(Weather.data.hourly.length === 8 && Weather.data.hourly[0].label === "03:00"
                              && Weather.data.hourly[0].temp === "0°" && Weather.data.hourly[0].isNight,
-                             "only upcoming real hourly slots in the forecast location")
-                root.require(Weather.data.forecast.length === 2 && Weather.data.forecast[0].lo === "-1°C"
-                             && !Weather.stale, "forecast should not be stale on limited connectivity")
+                             "legacy consumers lost the upcoming readings")
+                root.require(Weather.data.forecast.length === 7 && Weather.data.forecast[0].lo === "-1°C"
+                             && !Weather.stale, "past day entered the legacy forecast")
+                const forecast = Weather.data.island
+                root.require(forecast.hours.length === 24 && forecast.hours[0].key === "2026-01-01T03:00"
+                             && forecast.hours[0].temp === 0 && forecast.hours[0].chance === 0
+                             && forecast.hours[1].temp === null && forecast.hours[1].chance === null
+                             && forecast.hours[21].key === "2026-01-02T00:00",
+                             "forecast lost a genuine zero, invented a missing sample, or wrapped in the system timezone")
+                root.require(forecast.days.length === 7 && forecast.days[0].key === "2026-01-02"
+                             && forecast.today.lowAt === 120 && forecast.today.highAt === 300
+                             && forecast.today.precip === "0 mm" && forecast.time.offset === 3600
+                             && forecast.time.sunrise === 430 && forecast.daylight === false
+                             && forecast.pressureTrend === "rising", "daily range, precipitation, solar clock, or pressure")
                 root.initialUpdate = Weather.lastUpdated
                 root.phase = 1
                 Weather.forceRefresh()
@@ -69,12 +83,32 @@ ShellRoot {
                 root.phase = 2
                 Config.options.weather.useUSCS = true
             } else if (root.phase === 2 && Weather.data.temp === "32°F") {
+                root.require(Weather.data.island.hours[0].feels === 30
+                             && Math.abs(Weather.data.island.windKmh - 32.18688) < 0.001, "enhanced imperial readings")
                 root.phase = 3
                 Config.options.weather.city = "Warsaw"
                 Config.options.weather.manualLat = 52.23
                 Config.options.weather.manualLon = 21.01
             } else if (root.phase === 3 && Weather.data.temp === "44°F") {
                 root.require(Weather.visibleCity === "Warsaw" && !Weather.stale, "configured location not refreshed")
+                root.cachedUpdate = Weather.lastUpdated
+                root.phase = 4
+                Config.options.weather.city = "Unavailable"
+                Config.options.weather.manualLat = 40.71
+                Config.options.weather.manualLon = -74
+            } else if (root.phase === 4 && Weather.refreshFailed && !Weather.loading) {
+                root.require(Weather.lastUpdated === root.cachedUpdate && Weather.visibleCity === "Warsaw",
+                             "failed refresh discarded the stored location or its forecast")
+                root.phase = 5
+                Config.options.weather.city = "Fallback"
+                Config.options.weather.manualLat = 48.85
+                Config.options.weather.manualLon = 2.35
+            } else if (root.phase === 5 && Weather.visibleCity === "Fallback") {
+                const forecast = Weather.data.island
+                root.require(!Weather.refreshFailed && forecast.provider === "wttr.in"
+                             && forecast.hours.length === 8 && forecast.hours[0].minuteOfDay === 360
+                             && forecast.hours[0].temp === 37 && forecast.time.offset === null
+                             && forecast.today.chance === 0, "fallback lost real three-hour readings or invented a clock")
                 console.info("WEATHER_PROBE_OK")
                 Qt.quit()
             }
@@ -86,6 +120,7 @@ ShellRoot {
 # Drive the actual Process/StdioCollector route: wttr returns a JSON error,
 # and the Open-Meteo endpoint returns local-clock forecasts with one null slot.
 CURL = '''
+from datetime import datetime, timedelta
 import json
 import sys
 from urllib.parse import parse_qs, urlparse
@@ -94,19 +129,41 @@ url = urlparse(sys.argv[-1])
 if url.hostname == "api.open-meteo.com":
     query = parse_qs(url.query)
     lat, lon = float(query["latitude"][0]), float(query["longitude"][0])
+    if lat in (40.71, 48.85):
+        sys.exit(22)
     assert (lat, lon) in ((52.52, 13.41), (52.23, 21.01))
+    assert query["forecast_days"] == ["8"] and query["past_days"] == ["1"]
+    assert "apparent_temperature" in query["hourly"][0] and "precipitation_sum" in query["daily"][0]
     imperial = query["temperature_unit"] == ["fahrenheit"]
     value = (44 if lat == 52.23 else 32) if imperial else 0
+    epoch = datetime(2026, 1, 1)
+    times = [(epoch + timedelta(hours=i)).isoformat(timespec="minutes") for i in range(48)]
+    dates = [(epoch + timedelta(days=i)).date().isoformat() for i in range(-1, 8)]
+    temps = [value, value, value - 1, value, None, value + 2] + [value + 1] * 42
     print(json.dumps({
+        "utc_offset_seconds": 3600,
         "current_units": {"temperature_2m": "°F" if imperial else "°C"},
-        "current": {"temperature_2m": value, "weather_code": 0, "is_day": 0, "time": "2026-01-01T03:15"},
-        "hourly": {"time": ["2026-01-01T02:00", "2026-01-01T03:00", "2026-01-01T04:00", "2026-01-01T05:00"],
-                   "temperature_2m": [value, value, None, value + 1], "weather_code": [0, 0, 0, 2], "is_day": [0, 0, 0, 0]},
-        "daily": {"time": ["2026-01-01", "2026-01-02", "2026-01-03"], "weather_code": [0, 1, 0],
-                  "temperature_2m_max": [value + 2, None, value + 3], "temperature_2m_min": [value - 1, None, value - 1]},
+        "current": {"temperature_2m": value, "wind_speed_10m": 20 if imperial else 32,
+                    "weather_code": 0, "is_day": 0, "time": "2026-01-01T03:15"},
+        "hourly": {"time": times, "temperature_2m": temps, "weather_code": [0] * 48,
+                   "is_day": [0] * 48, "apparent_temperature": [value - 2] * 48,
+                   "precipitation_probability": [0, 0, 0, 0, None, 80] + [10] * 42,
+                   "pressure_msl": [1000, 1000, 1000, 1002] + [1002] * 44},
+        "daily": {"time": dates, "weather_code": [0] * 9, "temperature_2m_max": [value + 2] * 9,
+                  "temperature_2m_min": [value - 1] * 9, "precipitation_sum": [0] * 9,
+                  "sunrise": [date + "T07:10" for date in dates], "sunset": [date + "T16:30" for date in dates]},
     }))
+elif url.hostname == "wttr.in" and url.path == "/48.85,2.35":
+    hours = [{"time": str(hour * 100), "tempF": "37", "weatherCode": "113", "chanceofrain": "0"}
+             for hour in range(0, 24, 3)]
+    print(json.dumps({"current_condition": [{"temp_F": "37", "weatherCode": "113",
+                                            "localObsDateTime": "2026-01-01 03:15 AM"}],
+                      "weather": [{"date": "2026-01-01", "maxtempF": "38", "mintempF": "35", "hourly": hours,
+                                   "astronomy": [{"sunrise": "07:10 AM", "sunset": "04:30 PM"}]}]}))
+elif url.hostname == "air-quality-api.open-meteo.com":
+    print(json.dumps({"current": {"european_aqi": 14, "us_aqi": 34}}))
 else:
-    assert url.hostname in ("wttr.in", "air-quality-api.open-meteo.com")
+    assert url.hostname == "wttr.in"
     print('{"error": true}')
 '''
 
@@ -130,6 +187,7 @@ def main(payload):
         (directory / "qmldir").write_text("module qs\n")
         (common / "qmldir").write_text("module qs.modules.common\n")
         (services / "qmldir").write_text("module qs.services\nsingleton Weather 1.0 Weather.qml\n")
+        shutil.copyfile(payload / "services/IslandForecast.js", services / "IslandForecast.js")
         shutil.copyfile(payload / "services/Weather.qml", services / "Weather.qml")
         singleton(common, "Config", CONFIG)
         singleton(common, "Directories", '''import QtQuick
@@ -157,10 +215,10 @@ QtObject {
             "HOME": tmp, "XDG_CACHE_HOME": tmp, "XDG_CONFIG_HOME": tmp, "XDG_DATA_HOME": tmp,
             "XDG_STATE_HOME": tmp, "XDG_RUNTIME_DIR": tmp, "QT_QPA_PLATFORM": "offscreen",
             "PATH": tmp, "LANG": "C.UTF-8",
-        }, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        }, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=12)
         if result.returncode or "WEATHER_PROBE_OK" not in result.stdout or "WEATHER_PROBE_FAILED" in result.stdout:
             raise SystemExit(result.stdout or f"qs exited {result.returncode}")
-        print("Weather probe: limited connectivity, hourly/daily forecasts, retry, unit and location passed")
+        print("Weather probe: 24 civil slots, seven days, solar clock, air quality, units, failed refresh cache, and wttr.in fallback passed")
 
 
 if __name__ == "__main__":

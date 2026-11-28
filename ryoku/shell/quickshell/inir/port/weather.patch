@@ -1,5 +1,13 @@
 --- a/services/Weather.qml
 +++ b/services/Weather.qml
+@@ -7,6 +7,7 @@
+ 
+ import qs.modules.common
+ import qs.services
++import "IslandForecast.js" as IslandForecast
+ 
+ Singleton {
+     id: root
 @@ -37,20 +37,20 @@
      }
  
@@ -108,7 +116,12 @@
  
          // Daily + hourly forecast from wttr.in j1 `weather` array
          const days = Array.isArray(apiData.weather) ? apiData.weather : []
-@@ -279,18 +286,17 @@
+@@ -277,20 +285,22 @@
+         const uscs = root.useUSCS
+         const tUnit = uscs ? "°F" : "°C"
++        result.island = IslandForecast.wttr(apiData, uscs, root._measurement, root._dayName)
++        if (result.island.daylight !== null)
++            result.description = root.describeWeather(result.wCode, !result.island.daylight)
          let forecast = []
          for (let i = 0; i < days.length; i++) {
              const d = days[i]
@@ -133,7 +146,10 @@
  
          // Hourly: flatten today+tomorrow, keep upcoming 3-hourly slots
          let hourly = []
-@@ -299,16 +305,18 @@
+@@ -297,18 +306,20 @@
+-        const nowH = new Date().getHours()
++        const nowH = (result.island.time.observedMinute ?? new Date().getHours() * 60) / 60
+         for (let di = 0; di < Math.min(2, days.length); di++) {
              const hrs = days[di]?.hourly ?? []
              for (let hi2 = 0; hi2 < hrs.length; hi2++) {
                  const h = hrs[hi2]
@@ -152,7 +168,7 @@
                  })
              }
          }
-+        if (!forecast.length || !hourly.length) return false
++        // A valid current reading can stand on its own when the forecast is partial.
          result.hourly = hourly.slice(0, 8)
  
          result.lastRefresh = Qt.formatTime(new Date(), "hh:mm");
@@ -178,7 +194,7 @@
      }
  
      // Short localized weekday from an ISO-ish date string ("2026-06-07").
-@@ -350,75 +359,77 @@
+@@ -350,102 +363,104 @@
          return Translation.locale.toString(d, "ddd")
      }
  
@@ -201,10 +217,13 @@
 +        const meters = hours.visibility?.[hourIndex]
 +        const imperial = (units.temperature_2m ?? (root.useUSCS ? "°F" : "°C")) === "°F"
 +        const tUnit = imperial ? "°F" : "°C"
-+        const sunrise = daily.sunrise?.[0] ?? ""
-+        const sunset = daily.sunset?.[0] ?? ""
++        const dayIndex = daily.time?.indexOf(current.time.slice(0, 10)) ?? -1
++        const sunrise = daily.sunrise?.[dayIndex] ?? ""
++        const sunset = daily.sunset?.[dayIndex] ?? ""
  
          let result = {}
++        result.island = IslandForecast.openMeteo(apiData, imperial,
++            root._measurement, root._dayName, root._wmoToWttr)
 -        result.uv = "0"
 -        result.humidity = (current.relative_humidity_2m ?? 0) + "%"
 -        result.sunrise = sunrise ? sunrise.split("T")[1] ?? sunrise : "--:--"
@@ -251,11 +270,11 @@
 +            : imperial ? (current.pressure_msl * 0.029529983).toFixed(2) + " inHg" : current.pressure_msl + " hPa"
 +
 +        const forecast = []
-+        for (let i = 0; i < (daily.time?.length ?? 0); i++) {
++        for (let i = 0; i < (daily.time?.length ?? 0) && forecast.length < 7; i++) {
 +            const hi = daily.temperature_2m_max?.[i]
 +            const lo = daily.temperature_2m_min?.[i]
-+            if (!Number.isFinite(hi) || !Number.isFinite(lo)) continue
-+            const today = daily.time[i] === current.time.slice(0, 10)
++            if (daily.time[i] < result.island.time.date || !Number.isFinite(hi) || !Number.isFinite(lo)) continue
++            const today = daily.time[i] === result.island.time.date
 +            const row = {
 +                dayName: today ? Translation.tr("Today") : root._dayName(daily.time[i]),
 +                code: root._wmoToWttr(daily.weather_code?.[i]),
@@ -279,7 +298,7 @@
 +                isNight: hours.is_day?.[i] === 0
              })
          }
-+        if (!forecast.length || !hourly.length) return false
++        if (!result.island.time.date) return false
          result.forecast = forecast
 -        if (forecast.length > 0) { result.tempMax = forecast[0].hi; result.tempMin = forecast[0].lo }
 -
@@ -310,8 +329,16 @@
 +        return true
      }
  
-     function fetchWeatherFallback(): void {
-@@ -432,20 +443,19 @@
+-    function fetchWeatherFallback(): void {
++    function fetchOpenMeteo(): void {
+         const lat = root.location.lat
+         const lon = root.location.lon
+-        if ((lat === 0 && lon === 0) || openMeteoFetcher.running) {
+-            retryTimer.start()
+-            return
+-        }
++        if (openMeteoFetcher.running) return
+ 
          const tempUnit = root.useUSCS ? "fahrenheit" : "celsius"
          const windUnit = root.useUSCS ? "mph" : "kmh"
          const precipUnit = root.useUSCS ? "inch" : "mm"
@@ -321,9 +348,11 @@
 -            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,visibility"
 -            + "&hourly=temperature_2m,weather_code"
 +            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,is_day"
-+            + "&hourly=temperature_2m,weather_code,visibility,uv_index,is_day"
-             + "&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min"
-             + "&forecast_days=7"
++            + "&hourly=temperature_2m,weather_code,visibility,uv_index,is_day,apparent_temperature,precipitation_probability,wind_speed_10m,relative_humidity_2m,pressure_msl"
+-            + "&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min"
+-            + "&forecast_days=7"
++            + "&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,uv_index_max"
++            + "&forecast_days=8&past_days=1"
              + "&timezone=auto"
              + "&temperature_unit=" + tempUnit
              + "&wind_speed_unit=" + windUnit
@@ -333,10 +362,79 @@
 -        openMeteoFetcher.command = ["curl", "-s", "--max-time", "15", url]
 +
 +        openMeteoFetcher.requestedUSCS = root.useUSCS
++        openMeteoFetcher.fallbackStarted = false
 +        openMeteoFetcher.command = ["curl", "-fsS", "--max-time", "15", url]
          openMeteoFetcher.running = true
      }
  
+@@ -452,28 +468,39 @@
+-    // Air quality — separate Open-Meteo endpoint. Best-effort: requires
+-    // coordinates, never blocks weather, never feeds the weather retry loop.
+-    function fetchAirQuality(): void {
+-        const lat = root.location.lat
+-        const lon = root.location.lon
+-        if ((lat === 0 && lon === 0) || airQualityFetcher.running) return
+-
+-        const url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + lat
+-            + "&longitude=" + lon
+-            + "&current=european_aqi,us_aqi,pm10,pm2_5,ozone"
+-            + "&timezone=auto"
+-
+-        airQualityFetcher.command = ["curl", "-s", "--max-time", "15", url]
+-        airQualityFetcher.running = true
+-    }
+-
+-    function _markAqiUnavailable(): void {
+-        root.airQuality = Object.assign({}, root.airQuality, { available: false })
+-    }
+-
+-    function refineAirQuality(apiData): void {
+-        const current = apiData?.current
+-        if (!current) { root._markAqiUnavailable(); return }
+-
+-        const units = apiData?.current_units ?? {}
+-        const usMode = root.useUSCS
+-        const aqiVal = usMode ? current.us_aqi : current.european_aqi
+-        if (aqiVal === undefined || aqiVal === null) { root._markAqiUnavailable(); return }
++    // Air quality is independent: do not block weather or use its retry loop.
++    readonly property string _aqSettingsKey: JSON.stringify([root.configLat, root.configLon, root.configCity, root.enableGPS])
++
++    function fetchAirQuality(): void {
++        const lat = root.location.lat
++        const lon = root.location.lon
++        const samePlace = airQualityFetcher.lat === lat && airQualityFetcher.lon === lon
++            && airQualityFetcher.settingsKey === root._aqSettingsKey
++        if (!samePlace) root._markAqiUnavailable()
++        if (!root.location.valid || (lat === 0 && lon === 0)) return
++        if (airQualityFetcher.running) {
++            if (!samePlace) airQualityFetcher.refreshPending = true
++            return
++        }
++
++        const url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + lat
++            + "&longitude=" + lon
++            + "&current=european_aqi,us_aqi,pm10,pm2_5,ozone"
++            + "&timezone=auto"
++
++        airQualityFetcher.lat = lat
++        airQualityFetcher.lon = lon
++        airQualityFetcher.settingsKey = root._aqSettingsKey
++        airQualityFetcher.command = ["curl", "-fsS", "--max-time", "15", url]
++        airQualityFetcher.running = true
++    }
++
++    function _markAqiUnavailable(): void {
++        root.airQuality = Object.assign({}, root.airQuality, { available: false })
++    }
++
++    function refineAirQuality(apiData): void {
++        const current = apiData?.current
++        if (!current) { root._markAqiUnavailable(); return }
++
++        const units = apiData?.current_units ?? {}
++        const usMode = root.useUSCS
++        const aqiVal = usMode ? current.us_aqi : current.european_aqi
++        if (!Number.isFinite(aqiVal) || aqiVal < 0) { root._markAqiUnavailable(); return }
 @@ -493,7 +503,9 @@
  
      // Resolve location: manual coords > manual city > GPS > IP auto-detect
@@ -366,26 +464,47 @@
                  "https://nominatim.openstreetmap.org/search?format=jsonv2&q=" + q + "&limit=5&addressdetails=1&accept-language=" + root.placeLanguage];
              forwardGeocoder.running = true;
              return;
-@@ -548,10 +560,11 @@
+@@ -548,21 +580,23 @@
  
-     // Step 2: Fetch weather using coordinates (precise) or city name (fallback)
+-    // Step 2: Fetch weather using coordinates (precise) or city name (fallback)
++    // Coordinates enable the enhanced forecast; wttr also supports city-only lookups.
      function fetchWeather(): void {
 -        if (!root.location.valid || fetcher.running) return;
 -
 -        // Skip primary provider (wttr.in) if it has failed repeatedly — go straight to Open-Meteo
 -        if (root._primaryFailCount >= 3 && Date.now() < root._primaryFailUntil) {
+-            root.fetchWeatherFallback();
+-            return;
+-        }
 +        if (!root.location.valid || fetcher.running || openMeteoFetcher.running) return;
++        if (root.location.lat !== 0 || root.location.lon !== 0)
++            root.fetchOpenMeteo();
++        else
++            root.fetchWttr();
++    }
+-        
 +
-+        // Only bypass wttr.in when the coordinate-only fallback can run.
-+        if ((root.location.lat !== 0 || root.location.lon !== 0)
-+                && root._primaryFailCount >= 3 && Date.now() < root._primaryFailUntil) {
-             root.fetchWeatherFallback();
-             return;
++    function fetchWttr(): void {
++        if (!root.location.valid || fetcher.running) return;
+         let query;
+         if (root.location.lat !== 0 || root.location.lon !== 0) {
+             query = root.location.lat + "," + root.location.lon;
+         } else {
+             query = encodeURIComponent(root.location.name.split(',')[0].trim());
          }
-@@ -576,8 +589,8 @@
+         // The place name comes from the web (geocoder, IP lookup): curl gets the URL as an argument, no shell.
+-        fetcher.command = ["curl", "-s", "--max-time", "15", "https://wttr.in/" + query + "?format=j1"];
++        fetcher.requestedUSCS = root.useUSCS;
++        fetcher.command = ["curl", "-fsS", "--max-time", "15", "https://wttr.in/" + query + "?format=j1"];
+         fetcher.running = true;
+     }
+@@ -576,8 +593,11 @@
      // Epoch ms of the last successful refresh; kept across restarts through the cache.
      property double lastUpdated: 0
      readonly property bool hasData: lastUpdated > 0
++    readonly property bool loading: root.hasRunningRequests()
++    readonly property bool refreshFailed: root._refreshFailed
++    property bool _refreshFailed: false
 -    // Shown data that is not current: no internet, or older than two refresh intervals.
 -    readonly property bool stale: hasData && (!Network.online || (_clockTick, Date.now() - lastUpdated > 2 * Math.max(root.fetchInterval, 600000)))
 +    // Provider data can be fresh even when the connectivity probe is limited.
@@ -393,12 +512,13 @@
  
      // When the shown data was fetched: the time today, the weekday and time before that.
      readonly property string updatedLabel: {
-@@ -589,6 +602,8 @@
+@@ -589,6 +609,9 @@
      }
  
      function _stamp(): void {
 +        retryTimer.stop()
 +        root._retryCount = 0
++        root._refreshFailed = false
          root.lastUpdated = Date.now()
          weatherCache.setText(JSON.stringify({ savedAt: root.lastUpdated, data: root.data }))
      }
@@ -425,18 +545,32 @@
          console.info("[Weather] Force refresh requested");
          root._forceRefreshPending = false;
          root.location = { valid: false, lat: 0, lon: 0, name: "" };
-@@ -637,11 +659,6 @@
-         root._primaryFailCount = 0;
-         root._primaryFailUntil = 0;
-         root._markAqiUnavailable();
+@@ -636,19 +675,12 @@
+-        root._emptyResponseCount = 0;
+-        root._primaryFailCount = 0;
+-        root._primaryFailUntil = 0;
+-        root._markAqiUnavailable();
 -        if (root.hasRunningRequests()) {
 -            root._forceRefreshPending = true;
 -            pendingForceRefreshTimer.restart();
 -            return;
 -        }
++        if (airQualityFetcher.settingsKey !== root._aqSettingsKey) root._markAqiUnavailable();
          resolveLocation();
      }
  
++    function _weatherRefreshFailed(): void {
++        root._refreshFailed = true
++        retryTimer.start()
++    }
++
+     // Retry timer for when network isn't ready at startup
+     property int _retryCount: 0
+-    property int _emptyResponseCount: 0
+-    // Track consecutive primary provider failures to skip it after repeated timeouts
+-    property int _primaryFailCount: 0
+-    property double _primaryFailUntil: 0  // timestamp (ms) until which primary is skipped
+     property bool _forceRefreshPending: false
 @@ -658,7 +675,7 @@
          interval: Math.min(5000 * Math.pow(2, root._retryCount), 80000)
          repeat: false
@@ -501,43 +635,291 @@
                              "https://nominatim.openstreetmap.org/reverse?format=json&lat=" + lat + "&lon=" + lon + "&zoom=10&accept-language=" + root.placeLanguage];
                          reverseGeocoder.running = true;
                          return;
-@@ -1045,7 +1071,7 @@
-                         astronomy: weatherPayload?.astronomy ?? weatherPayload?.weather?.[0]?.astronomy?.[0],
-                         weather: weatherPayload?.weather
-                     }
+@@ -967,30 +994,29 @@
+-            onStreamFinished: {
+-                if (text.length === 0) return;
+-                try {
+-                    const data = JSON.parse(text);
+-                    if (data.latitude && data.longitude) {
+-                        root.location = {
+-                            valid: true,
+-                            lat: data.latitude,
+-                            lon: data.longitude,
+-                            name: data.city + (data.region ? `, ${data.region}` : "")
+-                        };
+-                        console.info("[Weather] Location (fallback):", root.location.name);
+-                        root.fetchWeather();
+-                    } else {
+-                        // Both methods failed, schedule retry
+-                        retryTimer.start();
+-                    }
+-                } catch (e) {
+-                    console.error("[Weather] Fallback location error:", e.message);
+-                    retryTimer.start();
+-                }
+-            }
+-        }
+-        onExited: (code) => {
+-            // If fallback also fails, schedule retry
+-            if (code !== 0 && !root.location.valid) {
+-                retryTimer.start();
+-            }
+-        }
++            onStreamFinished: {
++                if (text.trim().length === 0) {
++                    root._weatherRefreshFailed();
++                    return;
++                }
++                try {
++                    const data = JSON.parse(text);
++                    if (data.latitude && data.longitude) {
++                        root.location = {
++                            valid: true,
++                            lat: data.latitude,
++                            lon: data.longitude,
++                            name: data.city + (data.region ? `, ${data.region}` : "")
++                        };
++                        console.info("[Weather] Location (fallback):", root.redactedLogLocationName(root.location.name));
++                        root.fetchWeather();
++                    } else {
++                        root._weatherRefreshFailed();
++                    }
++                } catch (e) {
++                    console.warn("[Weather] Invalid fallback location response");
++                    root._weatherRefreshFailed();
++                }
++            }
++        }
++        onExited: (code) => {
++            if (code !== 0 && !root.location.valid) root._weatherRefreshFailed();
++        }
+     }
+@@ -998,134 +1024,94 @@
+-    // Weather fetcher
+-    Process {
+-        id: fetcher
+-        // Guard: prevent double fallback invocation from both onStreamFinished and onExited
+-        property bool _fallbackTriggered: false
+-        command: ["bash", "-c", ""]
+-        onRunningChanged: if (running) _fallbackTriggered = false
+-        stdout: StdioCollector {
+-            onStreamFinished: {
+-                const payload = text.trim();
+-                if (payload.length === 0) {
+-                    root._emptyResponseCount++;
+-                    if (root._emptyResponseCount >= 3) {
+-                        console.warn("[Weather] Empty response (x" + root._emptyResponseCount + "), retrying");
+-                    } else {
+-                        console.info("[Weather] Empty response, retrying");
+-                    }
+-                    if (!fetcher._fallbackTriggered) {
+-                        fetcher._fallbackTriggered = true;
+-                        root._primaryFailCount++;
+-                        root._primaryFailUntil = Date.now() + 30 * 60 * 1000; // Skip primary for 30min after 3 fails
+-                        root.fetchWeatherFallback();
+-                    }
+-                    return;
+-                }
+-
+-                if (!(payload.startsWith("{") || payload.startsWith("["))) {
+-                    root._emptyResponseCount++;
+-                    if (root._emptyResponseCount >= 3) {
+-                        console.warn("[Weather] Non-JSON weather response, retrying");
+-                    } else {
+-                        console.info("[Weather] Transient weather response, retrying");
+-                    }
+-                    if (!fetcher._fallbackTriggered) {
+-                        fetcher._fallbackTriggered = true;
+-                        root._primaryFailCount++;
+-                        root._primaryFailUntil = Date.now() + 30 * 60 * 1000;
+-                        root.fetchWeatherFallback();
+-                    }
+-                    return;
+-                }
+-
+-                try {
+-                    const parsed = JSON.parse(payload);
+-                    const weatherPayload = parsed?.data ?? parsed ?? {}
+-                    const normalized = {
+-                        current: weatherPayload?.current ?? weatherPayload?.current_condition?.[0],
+-                        astronomy: weatherPayload?.astronomy ?? weatherPayload?.weather?.[0]?.astronomy?.[0],
+-                        weather: weatherPayload?.weather
+-                    }
 -                    root.refineData(normalized);
-+                    if (!root.refineData(normalized)) throw new Error("Missing conditions or forecast");
-                     root._emptyResponseCount = 0;
-                     root._primaryFailCount = 0; // Reset on success
-                 } catch (e) {
-@@ -1077,16 +1103,18 @@
- 
-     Process {
-         id: openMeteoFetcher
-+        property bool requestedUSCS: false
-         command: ["curl", "-s", "--max-time", "15", ""]
-         stdout: StdioCollector {
-             onStreamFinished: {
-+                if (openMeteoFetcher.requestedUSCS !== root.useUSCS) return
-                 const payload = text.trim()
-                 if (payload.length === 0) {
-                     retryTimer.start()
-                     return
-                 }
-                 try {
+-                    root._emptyResponseCount = 0;
+-                    root._primaryFailCount = 0; // Reset on success
+-                } catch (e) {
+-                    root._emptyResponseCount++;
+-                    if (root._emptyResponseCount >= 3) {
+-                        console.warn("[Weather] Parse error:", e.message);
+-                    } else {
+-                        console.info("[Weather] Parse error, retrying");
+-                    }
+-                    if (!fetcher._fallbackTriggered) {
+-                        fetcher._fallbackTriggered = true;
+-                        root._primaryFailCount++;
+-                        root._primaryFailUntil = Date.now() + 30 * 60 * 1000;
+-                        root.fetchWeatherFallback();
+-                    }
+-                }
+-            }
+-        }
+-        onExited: (code) => {
+-            if (code !== 0 && !fetcher._fallbackTriggered) {
+-                fetcher._fallbackTriggered = true;
+-                root._primaryFailCount++;
+-                root._primaryFailUntil = Date.now() + 30 * 60 * 1000;
+-                console.warn("[Weather] Primary provider failed, switching fallback. code:", code);
+-                root.fetchWeatherFallback();
+-            }
+-        }
+-    }
+-
+-    Process {
+-        id: openMeteoFetcher
+-        command: ["curl", "-s", "--max-time", "15", ""]
+-        stdout: StdioCollector {
+-            onStreamFinished: {
+-                const payload = text.trim()
+-                if (payload.length === 0) {
+-                    retryTimer.start()
+-                    return
+-                }
+-                try {
 -                    root.refineOpenMeteoData(JSON.parse(payload))
-+                    if (!root.refineOpenMeteoData(JSON.parse(payload))) throw new Error("Missing conditions or forecast")
-                     root._emptyResponseCount = 0
-                 } catch (e) {
-                     console.warn("[Weather] Open-Meteo parse error:", e.message)
-@@ -1095,7 +1123,9 @@
-             }
-         }
-         onExited: (code) => {
+-                    root._emptyResponseCount = 0
+-                } catch (e) {
+-                    console.warn("[Weather] Open-Meteo parse error:", e.message)
+-                    retryTimer.start()
+-                }
+-            }
+-        }
+-        onExited: (code) => {
 -            if (code !== 0) {
-+            if (openMeteoFetcher.requestedUSCS !== root.useUSCS) {
-+                Qt.callLater(() => root.getData())
-+            } else if (code !== 0) {
-                 console.warn("[Weather] Open-Meteo fetch failed, code:", code)
-                 retryTimer.start()
-             }
+-                console.warn("[Weather] Open-Meteo fetch failed, code:", code)
+-                retryTimer.start()
+-            }
+-        }
+-    }
+-
+-    // Air quality fetcher — failures are non-fatal and never touch retryTimer
+-    // (so a flaky AQI endpoint can't disturb the working weather loop).
+-    Process {
+-        id: airQualityFetcher
+-        command: ["curl", "-s", "--max-time", "15", ""]
+-        stdout: StdioCollector {
+-            onStreamFinished: {
+-                const payload = text.trim()
+-                if (payload.length === 0 || !payload.startsWith("{")) {
+-                    root._markAqiUnavailable()
+-                    return
+-                }
+-                try {
+-                    root.refineAirQuality(JSON.parse(payload))
+-                } catch (e) {
+-                    console.info("[Weather] Air quality parse error (non-fatal)")
+-                    root._markAqiUnavailable()
+-                }
+-            }
+-        }
+-        onExited: (code) => {
+-            if (code !== 0) {
+-                console.info("[Weather] Air quality fetch failed (non-fatal), code:", code)
+-                root._markAqiUnavailable()
+-            }
+-        }
+-    }
++    // wttr.in supplies weather when Open-Meteo fails or only a city is known.
++    Process {
++        id: fetcher
++        property bool requestedUSCS: false
++        command: ["curl", "-fsS", "--max-time", "15", ""]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                if (fetcher.requestedUSCS !== root.useUSCS) return;
++                try {
++                    const parsed = JSON.parse(text);
++                    const weatherPayload = parsed?.data ?? parsed ?? {};
++                    const normalized = {
++                        current: weatherPayload?.current ?? weatherPayload?.current_condition?.[0],
++                        astronomy: weatherPayload?.astronomy ?? weatherPayload?.weather?.[0]?.astronomy?.[0],
++                        weather: weatherPayload?.weather
++                    };
++                    if (!root.refineData(normalized)) throw new Error("Missing conditions or forecast");
++                } catch (e) {
++                    console.warn("[Weather] wttr.in returned no usable forecast");
++                    root._weatherRefreshFailed();
++                }
++            }
++        }
++        onExited: (code) => {
++            if (fetcher.requestedUSCS !== root.useUSCS)
++                Qt.callLater(() => root.getData());
++            else if (code !== 0)
++                root._weatherRefreshFailed();
++        }
++    }
++
++    Process {
++        id: openMeteoFetcher
++        property bool requestedUSCS: false
++        property bool fallbackStarted: false
++        command: ["curl", "-fsS", "--max-time", "15", ""]
++
++        function useFallback(): void {
++            if (fallbackStarted) return;
++            fallbackStarted = true;
++            root._refreshFailed = true;
++            console.warn("[Weather] Open-Meteo unavailable, trying wttr.in");
++            root.fetchWttr();
++        }
++
++        stdout: StdioCollector {
++            onStreamFinished: {
++                if (openMeteoFetcher.requestedUSCS !== root.useUSCS || openMeteoFetcher.fallbackStarted) return;
++                try {
++                    if (!root.refineOpenMeteoData(JSON.parse(text))) throw new Error("Missing conditions or forecast");
++                } catch (e) {
++                    openMeteoFetcher.useFallback();
++                }
++            }
++        }
++        onExited: (code) => {
++            if (openMeteoFetcher.requestedUSCS !== root.useUSCS)
++                Qt.callLater(() => root.getData());
++            else if (code !== 0)
++                openMeteoFetcher.useFallback();
++        }
++    }
++
++    Process {
++        id: airQualityFetcher
++        property double lat: 0
++        property double lon: 0
++        property string settingsKey: ""
++        property bool refreshPending: false
++        command: ["curl", "-fsS", "--max-time", "15", ""]
++
++        function matchesLocation(): bool {
++            return root.location.valid && lat === root.location.lat && lon === root.location.lon
++                && settingsKey === root._aqSettingsKey;
++        }
++
++        stdout: StdioCollector {
++            onStreamFinished: {
++                if (!airQualityFetcher.matchesLocation()) return;
++                try {
++                    root.refineAirQuality(JSON.parse(text));
++                } catch (e) {
++                    root._markAqiUnavailable();
++                }
++            }
++        }
++        onExited: (code) => {
++            if (code !== 0 && airQualityFetcher.matchesLocation()) root._markAqiUnavailable();
++            if (airQualityFetcher.refreshPending) {
++                airQualityFetcher.refreshPending = false;
++                Qt.callLater(() => root.fetchAirQuality());
++            }
++        }
++    }

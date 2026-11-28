@@ -1,0 +1,8 @@
+module qs.ryokuPort.weather
+WeatherIslandPage 1.0 WeatherIslandPage.qml
+internal WeatherCurrent WeatherCurrent.qml
+internal WeatherSky WeatherSky.qml
+internal WeatherHourly WeatherHourly.qml
+internal WeatherDaily WeatherDaily.qml
+internal WeatherDetails WeatherDetails.qml
+internal WeatherSolar WeatherSolar.qml

@@ -1,0 +1,12 @@
+Clima da Ilha: nova visão geral de desktop
+
+• A Ilha se expande ao abrir Clima. Condições atuais, próximas horas, próximos dias e indicadores aparecem lado a lado, com atalhos nos cards.
+• A previsão horária mostra até 24 horários e permite alternar entre temperatura, sensação térmica e chance de precipitação. Os próximos sete dias usam uma escala térmica compartilhada, com detalhes do dia selecionado.
+• A aba Detalhes reúne umidade, vento, UV, pressão, visibilidade, precipitação, qualidade do ar e ciclo solar, quando disponíveis. A última previsão continua visível se a atualização falhar.
+• O painel acompanha o tema e as preferências de movimento da Style-X. Nenhuma mudança na barra superior da Ilha.
+
+Como atualizar no Code-Zero x86_64 (base da 2.33.87-8 ou posterior)
+
+No Prism, abra Configurações → Atualizações, selecione Verificar, instale a Style-X 2.33.87-11 e clique em Reiniciar shell. Depois, abra Clima na Ilha.
+
+Se pulou a 2.33.87-10, os componentes opcionais anteriores continuam disponíveis para instalações que precisarem deles. Para ativar Aplicativos rápidos depois de atualizar o Ryoku Hub e o Hyprland, execute como seu usuário: ryoku materialize && ryoku wm act config.reload && ryoku-shell reload. Isso não é necessário para o novo Clima.
