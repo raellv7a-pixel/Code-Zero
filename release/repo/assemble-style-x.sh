@@ -135,6 +135,8 @@ install -d -- "$payload/ryokuPort/lib"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Recorder.qml" "$payload/ryokuPort/RyokuRecorder.qml"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/lib/screens.js" "$payload/ryokuPort/lib/"
 install -m 644 -- "$port/RecorderStatus.qml" "$payload/services/RecorderStatus.qml"
+# The package is launched by ryoku-shell, not by the upstream installer or unit.
+rm -- "$payload/setup" "$payload/assets/systemd/inir.service"
 rm -- "$payload/scripts/videos/record.sh" "$payload/scripts/videos/recorder-pids.sh"
 cp -a -- "$root/ryoku/shell/quickshell/ryoshot" "$payload/ryoshot"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
@@ -239,6 +241,56 @@ def patch(relative, changes, *, replace_service=False, port_import=True, root=fa
             raise SystemExit(f"{path}: expected unique overlay anchor: {old!r}")
         text = text.replace(old, new, 1)
     path.write_text(text)
+
+def replace_launcher_block(text, start, end, replacement):
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise SystemExit(f"scripts/inir: expected unique launcher boundaries {start!r}, {end!r}")
+    begin = text.index(start)
+    finish = text.index(end, begin + len(start))
+    return text[:begin] + replacement + text[finish:]
+
+launcher = payload / "scripts/inir"
+text = launcher.read_text()
+text = replace_launcher_block(text, "# The inir binary (", 'qs_bin="/usr/bin/qs"', "")
+text = replace_launcher_block(text, "resolve_config_dir() {\n", "\nlist_instances() {\n", '''resolve_config_dir() {
+    if [[ -n "$config_dir" && "$(canonicalize_path "$config_dir")" != "$launcher_root" ]]; then
+        echo "This helper only targets the packaged Style-X runtime: $launcher_root" >&2
+        exit 1
+    fi
+    config_dir="$launcher_root"
+}
+''')
+text = replace_launcher_block(text, "ensure_running_instance() {\n", "\nensure_running_instance_for_ipc() {\n", '''ensure_running_instance() {
+    import_running_instance_environment "$1" >/dev/null 2>&1 || true
+    has_instances "$1" && return 0
+    echo "Style-X is not running here; check ryoku-shell.service." >&2
+    return 1
+}
+''')
+text = replace_launcher_block(text, "case \"$command_name\" in\n    install)\n", "    logs)\n        require_qs\n", '''case "$command_name" in
+    start|stop|run|restart|kill|install|repair|setup|service|compositor|cleanup-orphans|doctor|update|reinstall|rollback|my-changes|uninstall|config|info|backup|status|webengine)
+        echo "Style-X is managed by ryoku-shell.service. Use 'ryoku-shell reload' or Prism Updates." >&2
+        exit 1
+        ;;
+''')
+text = replace_launcher_block(text, "    repair)\n", "    path)\n", "")
+text = replace_launcher_block(text, "    setup)\n        while", "    version)\n        show_version", "")
+text = replace_launcher_block(text, "    # --debug restarts the shell", "    # --full decodes", '''    if [[ "${1:-}" == "--debug" ]]; then
+        echo "Debug relaunch is not supported by the Style-X helper; use journalctl --user -u ryoku-shell.service." >&2
+        return 1
+    fi
+
+''')
+launcher.write_text(text)
+patch("scripts/inir", [
+    ('''    local setup_dir
+    setup_dir="$(resolve_setup_dir)"
+    local colors_dir="$setup_dir/scripts/colors"''', '''    local colors_dir="$launcher_root/scripts/colors"'''),
+], root=payload, port_import=False)
+(payload / "scripts/restart-shell.sh").write_text("#!/usr/bin/env bash\nexec ryoku-shell reload\n")
+patch("services/MemoryPressureService.qml", [
+    ('[Quickshell.shellPath("scripts/inir"), "service", "restart"]', '["ryoku-shell", "reload"]'),
+], root=payload, port_import=False)
 
 patch("modules/common/Directories.qml", [
     ('    property string recordScriptPath: `${Directories.scriptsPath}/videos/record.sh`\n', ""),
@@ -422,9 +474,27 @@ patch("bar/island/IslandWorkspaces.qml", [
     ("implicitWidth: Math.round(58 * strip.d)", "implicitWidth: visible ? Math.round(58 * strip.d) : 0"),
 ], replace_service=True)
 patch("bar/IrisBar.qml", [
+    ('''                // An outbound Shelf drag must be able to reach the application below this layer.
+                mask: Shelf.draggingOut || barWindow.canvasSuppressed || barWindow.carded ? emptyRegion''',
+     '''                readonly property bool bubbleGrabHere: IrisState.bubbleGripScreen === barWindow.hostedOutput
+                Region { id: bubbleGripRegion; width: barWindow.width; height: barWindow.height }
+                // Retain pointer input on the original chassis without changing keyboard focus.
+                // Hyprland releases pressed buttons when this layer takes exclusive keyboard focus.
+                mask: Shelf.draggingOut || barWindow.canvasSuppressed || barWindow.carded ? emptyRegion
+                    : barWindow.bubbleGrabHere ? bubbleGripRegion'''),
     ("import qs.services\n", "import qs.services\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ('''            if ((extra && place === "off") || (!extra && place === "island")) {
+                updates[path + (extra ? ".enable" : ".place")] = extra ? false : "island"''',
+     '''            if (place === "island") {
+                updates[path + ".place"] = "island"
+            } else if (extra && place === "off") {
+                // Keep the saved position so the extra can be re-enabled there.'''),
+    ('`off` (extras)', '`off` (extras; `island` is also supported)'),
     ("    function islandAllowed(screen: var): bool {\n",
      '    function islandAllowed(screen: var): bool {\n        if (!RyokuUi.Tokens.barEnabledFor(screen?.name ?? "")) return false\n'),
+    ('''            if (extra && place !== "off") updates[path + ".enable"] = true
+            Config.setNestedValues(updates)''', '''            if (extra) IrisPieces.writeExtraPlacement(slot, place !== "off", updates[path + ".place"], updates)
+            else Config.setNestedValues(updates)'''),
     ("CompositorService.isNiri && GameMode.hasFullscreenOnOutput(chassisShown.screenName)", "IrisWm.hasFullscreenOnOutput(chassisShown.screenName)"),
     ('fullscreenHere: GameMode.hasFullscreenOnOutput(barWindow.screen?.name ?? "")',
      'fullscreenHere: IrisWm.hasFullscreenOnOutput(barWindow.screen?.name ?? "")'),
@@ -456,6 +526,11 @@ patch("bar/IrisBar.qml", [
                 return TaskbarApps.togglePin(appId) ? "pin requested" : "unpin requested"'''),
 ])
 patch("bar/IrisIsland.qml", [
+    ("            id: bubblePointer\n", "            id: bubblePointer\n            captureChassis: true\n"),
+    ("                            id: pieceGrip\n", "                            id: pieceGrip\n                            captureChassis: true\n"),
+    ('''if (root.rightSatelliteRest && IrisStyle.cluster && root.trailingKind === kind) return true''',
+     '''if (IrisStyle.cluster && root.trailingKind === kind
+                && (root.rightSatelliteRest || root.floatingSlots.includes("right"))) return true'''),
     ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\nimport qs.ryokuPort.weather\n"),
     ('Translation.tr("Recording saved"), root.clockText(root.lastRecordingSeconds)',
      'Translation.tr("Recording ended"), root.clockText(root.lastRecordingSeconds)'),
@@ -931,6 +1006,8 @@ patch("services/AwwwBackend.qml", [
      '''readonly property bool enabled: false'''),
 ], root=payload, port_import=False)
 patch("background/IrisDesktopActions.qml", [
+    ('run: screen => root.inir(["restart"])',
+     'run: screen => Quickshell.execDetached(["ryoku-shell", "reload"])'),
     ('run: screen => root.inir(["region", "screenshot"])',
      'run: screen => Quickshell.execDetached(["ryoku-shell", "screenshot"])'),
     ('Wallpapers.nextWallpaper(Appearance.m3colors.darkmode, screen)', 'IrisWallpaper.request("next", "", screen)'),
@@ -1556,7 +1633,154 @@ sidebar.write_text(sidebar_text[:start] + '''            Repeater {
             }
 
 ''' + sidebar_text[end:])
+patch("pieces/IrisPieces.qml", [
+    ("    function floats(options: var, id: string): bool {", '''    function extraEnabled(id: string): bool {
+        return root.listedOnIsland(id) || IrisFrame.extraOn(Config.options?.iris?.bubbles?.extras, id)
+    }
+    function extraPlace(id: string): string {
+        return root.listedOnIsland(id) ? "island"
+            : String(Config.options?.iris?.bubbles?.extras?.[id]?.place ?? root.defaultPlace)
+    }
+    function writeExtraPlacement(id: string, enabled: bool, place: var, updates: var): void {
+        const path = root.configPath(id)
+        const listed = Array.from(Config.options?.iris?.bar?.pieces ?? []).map(String)
+        const onIsland = enabled && place === "island"
+        updates[path + ".enable"] = enabled && !onIsland
+        if (place !== undefined) updates[path + ".place"] = place
+        if (onIsland && !listed.includes(id))
+            updates["iris.bar.pieces"] = listed.concat([id])
+        else if (!onIsland && listed.includes(id))
+            updates["iris.bar.pieces"] = listed.filter(entry => entry !== id)
+        Config.setNestedValues(updates)
+    }
+    function floats(options: var, id: string): bool {'''),
+], port_import=False)
+patch("state/IrisState.qml", [
+    ("    property var bubbleDrag: null", '''    property var bubbleDrag: null
+    property string bubbleGripScreen: ""'''),
+], port_import=False)
+patch("components/IrisBubbleGrip.qml", [
+    ("    property bool holdLifts: true", """    property bool captureChassis: false
+    property bool canceledGrip: false
+    property bool holdLifts: true"""),
+    ("    onPressed: mouse => {", """    function releaseChassis(): void {
+        if (root.captureChassis && IrisState.bubbleGripScreen === root.screenName)
+            IrisState.bubbleGripScreen = ""
+    }
+
+    function cancelBubble(): void {
+        hold.stop()
+        root.lifted = false
+        root.pending = false
+        root.canceledGrip = true
+        IrisState.bubbleDrag = null
+        root.releaseChassis()
+    }
+
+    Component.onDestruction: {
+        if (root.lifted) root.cancelBubble()
+        else if (root.pressed) root.releaseChassis()
+    }
+
+    onPressed: mouse => {
+        root.canceledGrip = false
+        if (root.captureChassis) IrisState.bubbleGripScreen = root.screenName"""),
+    ("        if (!root.pressed) return", """        if (!root.pressed || root.canceledGrip) return
+        if (root.captureChassis && root.lifted && (mouse.buttons & Qt.RightButton)) {
+            root.cancelBubble()
+            return
+        }"""),
+    ("""    onReleased: {
+        hold.stop()""", """    onReleased: mouse => {
+        hold.stop()
+        root.releaseChassis()
+        if (root.canceledGrip) return
+        if (root.captureChassis && root.lifted && (mouse.buttons & Qt.RightButton)) {
+            root.cancelBubble()
+            return
+        }"""),
+    ("""            root.pending = false
+            root.publish(true)
+        } else {""", """            root.pending = false
+            root.lastScene = root.toScreen(mouse.x, mouse.y)
+            root.publish(true)
+        } else {"""),
+    ("""    onCanceled: {
+        hold.stop()
+        if (root.sliding) {
+            root.sliding = false
+            root.slideEnded(true)
+        }
+        if (root.lifted) {
+            root.lifted = false
+            root.pending = false
+            root.publish(true)
+        }
+    }""", """    onCanceled: {
+        hold.stop()
+        root.releaseChassis()
+        if (root.sliding) {
+            root.sliding = false
+            root.slideEnded(true)
+        }
+        if (root.lifted) root.cancelBubble()
+    }"""),
+], port_import=False)
+patch("stage/IrisStage.qml", [
+    ("""            slot: bubble.owner
+            kind: bubble.kind === "trayApp" ? "tray" : bubble.kind""",
+     """            captureChassis: true
+            slot: bubble.owner
+            kind: bubble.kind === "trayApp" ? "tray" : bubble.kind"""),
+    ('''        if (root.isExtra(slot)) {
+            const kind = slot.slice(6)
+            const onIsland = place.zone === "island"
+            updates[path + ".enable"] = !onIsland
+            // One piece, one place: the Island carries it in bar.pieces, or it floats as
+            // an extra. Landing on the Island joins that list, leaving it drops out of it.
+            const carried = Array.from(Config.options?.iris?.bar?.pieces ?? []).map(entry => String(entry))
+            if (onIsland && !carried.includes(kind))
+                updates["iris.bar.pieces"] = carried.concat([kind])
+            else if (!onIsland && carried.includes(kind))
+                updates["iris.bar.pieces"] = carried.filter(entry => entry !== kind)
+        }
+''', ""),
+    ('''        Config.setNestedValues(updates)
+    }
+
+    Component.onCompleted: { root.land();''', '''        if (root.isExtra(slot)) IrisPieces.writeExtraPlacement(slot.slice(6), true, place.zone, updates)
+        else Config.setNestedValues(updates)
+    }
+
+    Component.onCompleted: { root.land();'''),
+], port_import=False)
 patch("settings/IrisOptions.qml", [
+    (r'''        if (/^iris\.bubbles\.extras\.\w+\.enable$/.test(String(spec.path ?? "")) && IrisPieces.listedOnIsland(String(spec.path).split(".")[3]))
+            return false''',
+     r'''        if (/^iris\.bubbles\.extras\.\w+\.(enable|place)$/.test(String(spec.path ?? ""))) {
+            const [, , , id, field] = String(spec.path).split(".")
+            return field === "enable" ? IrisPieces.extraEnabled(id) : IrisPieces.extraPlace(id)
+        }'''),
+    (r'''        else if (/^iris\.bubbles\.extras\.\w+\.(enable|place)$/.test(String(spec.path))) {
+            const id = String(spec.path).split(".")[3]
+            const updates = ({})
+            updates[spec.path] = next
+            const place = String(spec.path).endsWith(".place") ? String(next)
+                : String(Config.options?.iris?.bubbles?.extras?.[id]?.place ?? IrisPieces.defaultPlace)
+            const floating = (spec.path.endsWith(".enable") ? Boolean(next) : true) && place !== "island"
+            const listed = Array.from(Config.options?.iris?.bar?.pieces ?? []).map(entry => String(entry))
+            if (floating && listed.includes(id)) updates["iris.bar.pieces"] = listed.filter(entry => entry !== id)
+            Config.setNestedValues(updates)
+        }''',
+     r'''        else if (/^iris\.bubbles\.extras\.\w+\.(enable|place)$/.test(String(spec.path))) {
+            const [, , , id, field] = String(spec.path).split(".")
+            IrisPieces.writeExtraPlacement(id, field === "enable" ? Boolean(next) : IrisPieces.extraEnabled(id),
+                field === "place" ? String(next) : IrisPieces.extraPlace(id), {})
+        }'''),
+    ('''path: path + ".place", visibleWhen: path + ".enable", kind: "zone",
+                fallback: IrisPieces.defaultPlace, choices: IrisPieces.zoneChoices(false), tune: !anime''',
+     '''path: path + ".place", showIf: () => IrisPieces.extraEnabled(piece.id), kind: "zone",
+                fallback: IrisPieces.defaultPlace, choices: IrisPieces.zoneChoices(true), tune: !anime'''),
     (', visibleWhen: "iris.appearance.settingsPanel=prism"', ''),
     ('return String(spec.zeroLabel)', 'return Translation.tr(String(spec.zeroLabel))'),
     ('group: "Orbit", label: "Light"', 'group: "Orbit", label: "Window switcher lighting"'),

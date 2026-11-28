@@ -19,6 +19,7 @@ Singleton {
     property string checkError: ""
     property string installError: ""
     property string appliedVersion: ""
+    property bool shellDaemonApplied: false
     property bool appsApplied: false
     property bool componentsApplied: false
     property string lastNotifiedTag: ""
@@ -126,6 +127,7 @@ Singleton {
                 root.checkError = Translation.tr("Could not check for Style-X updates.") + (error ? "\n" + error : "");
         } else if (root.operation === "install") {
             if (normal && code === 0) {
+                root.shellDaemonApplied = root.release.shellDaemonPending === true;
                 root.componentsApplied = Boolean(root.release.components?.length);
                 root.appsApplied = Boolean(root.release.apps?.length);
                 if (root.release.pilotPending !== false)
@@ -150,8 +152,11 @@ Singleton {
 
     function restartShell(): void {
         if (!root.appliedVersion || root.busy) return;
-        // The daemon replaces this process; the request must outlive it.
-        Quickshell.execDetached(["ryoku-shell", "reload"]);
+        // Both commands must outlive this surface. A replaced daemon binary
+        // needs systemd to start it; the old binary can only reload its child.
+        Quickshell.execDetached(root.shellDaemonApplied
+            ? ["systemctl", "--user", "--no-block", "restart", "ryoku-shell.service"]
+            : ["ryoku-shell", "reload"]);
     }
 
     function maybeNotify(): void {

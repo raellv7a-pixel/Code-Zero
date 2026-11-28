@@ -108,6 +108,11 @@ type suspendRequest struct {
 	cancel context.CancelFunc
 }
 
+type reloadPass struct {
+	done  chan struct{}
+	reply string
+}
+
 type daemon struct {
 	desktopChangeMu sync.Mutex
 	shimaPrevious   string
@@ -116,6 +121,9 @@ type daemon struct {
 	mu           sync.Mutex
 	sup          map[string]bool      // components that already have a supervisor goroutine
 	proc         map[string]*exec.Cmd // current live process per component
+	desktop      *desktopRun         // paired with proc["shell"], guarded by mu
+	desktopWake  chan struct{}       // retry an absent desktop after an explicit request
+	reloading    *reloadPass         // the coalesced in-flight reload, guarded by mu
 	paintSig     chan struct{}        // coalescing wake for the palette/border worker
 	stageSig     chan struct{}        // coalescing wake for the Stage publish worker
 	stageJobMu   sync.Mutex
@@ -316,6 +324,7 @@ func runDaemon() error {
 		sup:         map[string]bool{},
 		proc:        map[string]*exec.Cmd{},
 		paintSig:    make(chan struct{}, 1),
+		desktopWake: make(chan struct{}, 1),
 		stageSig:    make(chan struct{}, 1),
 		ledsSig:     make(chan struct{}, 1),
 		widgetSig:   make(chan struct{}, 1),
@@ -634,7 +643,7 @@ func orphanedFromShell(pid int) bool {
 			return true
 		}
 		switch strings.TrimSpace(string(comm)) {
-		case "qs", "quickshell":
+		case "qs", "quickshell", "inir-shell":
 			return false
 		case "systemd", "systemd-userwr":
 			return true
@@ -723,6 +732,10 @@ func (d *daemon) strayPids() []int {
 	if myCfg == "" {
 		myCfg = myHome + "/.config"
 	}
+	configRoots := []string{filepath.Join(myCfg, "quickshell")}
+	if shellDir != "" {
+		configRoots = append(configRoots, filepath.Join(shellDir, "quickshell"))
+	}
 	var out []int
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -736,7 +749,9 @@ func (d *daemon) strayPids() []int {
 		argv := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
 		matches := false
 		for _, c := range components {
-			if selectsComponent(argv, qsSelect(c.name)) {
+			// qsSelect("shell") can point at the active pilot. The generic
+			// subtree sweep must only match native components.
+			if selectsComponent(argv, c.name, configRoots...) {
 				matches = true
 				break
 			}
@@ -766,7 +781,7 @@ func sameSessionEnv(environ, home, cfgDir string) bool {
 		}
 	}
 	h := env["HOME"]
-	if h != "" && h != home {
+	if h == "" || h != home {
 		return false
 	}
 	c := env["XDG_CONFIG_HOME"]
@@ -790,15 +805,14 @@ func (d *daemon) ownedPids() map[int]bool {
 	return out
 }
 
-// selectsComponent reports whether argv is a quickshell instance rendering the
-// component sel names. Both selector forms count: a packaged daemon looks for
-// "-c shell" while a checkout's leftover reads "-p .../quickshell/shell", and
-// matching only its own form is why the reap used to miss the strays that matter.
+// selectsComponent accepts a native config name or the exact path beneath an
+// active Ryoku config root. An unrelated Quickshell may also use a directory
+// named quickshell/shell; its basename does not give us ownership.
 // Trailing instance flags (--no-duplicate, --log-times, -d) still describe an
 // instance drawing a desktop; only a subcommand (ipc, kill) after the selector
 // makes the process a client that must be left alone.
-func selectsComponent(argv, sel []string) bool {
-	if len(argv) < 3 || len(sel) < 2 {
+func selectsComponent(argv []string, name string, roots ...string) bool {
+	if len(argv) < 3 {
 		return false
 	}
 	switch filepath.Base(argv[0]) {
@@ -806,16 +820,21 @@ func selectsComponent(argv, sel []string) bool {
 	default:
 		return false
 	}
-	name := filepath.Base(sel[1])
 	for i := 1; i < len(argv)-1; i++ {
 		switch argv[i] {
 		case "-c", "--config":
 			if argv[i+1] == name {
-				return instanceTail(argv[i+2:])
+				return instanceTail(argv[1:i]) && instanceTail(argv[i+2:])
 			}
 		case "-p", "--path":
-			if filepath.Base(argv[i+1]) == name {
-				return instanceTail(argv[i+2:])
+			path := filepath.Clean(argv[i+1])
+			if filepath.Base(path) != name {
+				continue
+			}
+			for _, root := range roots {
+				if filepath.Dir(path) == root {
+					return instanceTail(argv[1:i]) && instanceTail(argv[i+2:])
+				}
 			}
 		}
 	}
@@ -829,6 +848,9 @@ func instanceTail(tail []string) bool {
 	for i := 0; i < len(tail); i++ {
 		switch tail[i] {
 		case "-m", "--manifest", "--log-rules":
+			if i+1 >= len(tail) {
+				return false
+			}
 			i++ // the next word is this option's value, not a subcommand
 		default:
 			if !strings.HasPrefix(tail[i], "-") {
@@ -1021,6 +1043,55 @@ func tailLines(path string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
+func (d *daemon) recordSurfaceFailure(name, why string) {
+	d.failMu.Lock()
+	defer d.failMu.Unlock()
+	if why == "" {
+		delete(d.lastFail, name)
+		return
+	}
+	if d.lastFail == nil {
+		d.lastFail = make(map[string]string)
+	}
+	d.lastFail[name] = why
+}
+
+func (d *daemon) surfaceFailure(name string) string {
+	d.failMu.Lock()
+	defer d.failMu.Unlock()
+	return d.lastFail[name]
+}
+
+func (d *daemon) wakeDesktopRetry() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if run := d.desktop; run != nil {
+		select {
+		case <-run.exited:
+		default:
+			return
+		}
+	}
+	select {
+	case d.desktopWake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *daemon) waitSurfaceRetry(name string, delay time.Duration) {
+	var wake <-chan struct{}
+	if name == "shell" {
+		wake = d.desktopWake
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-d.quit:
+	case <-wake:
+	case <-timer.C:
+	}
+}
+
 // supervise runs `qs -c <name>` and restarts it whenever it exits, backing off if
 // it dies immediately so a broken config does not spin the CPU.
 func (d *daemon) supervise(name string) {
@@ -1045,18 +1116,34 @@ func (d *daemon) supervise(name string) {
 		// Never start a second copy of a surface: anything already rendering this
 		// component is a leftover (our own child is tracked, so it is excluded),
 		// and it goes before we draw over it.
-		d.reapStrays()
-		ensureStoreIndexDir()
-		cmd := exec.Command("qs", qsSelect(name)...)
-		cmd.Env = qsEnv()
-		var desktop *desktopRun
 		if name == "shell" {
-			var err error
-			cmd, desktop, err = d.desktopCommand()
-			if err != nil {
-				d.fallbackDesktop(desktop, err.Error())
+			if err := d.reapStyleXStrays(); err != nil {
+				d.recordSurfaceFailure(name, err.Error())
+				fmt.Fprintf(os.Stderr, "shell recovery: %v\n", err)
+				d.waitSurfaceRetry(name, backoff)
+				backoff = capDur(backoff*2, 30*time.Second)
 				continue
 			}
+		}
+		d.reapStrays()
+		ensureStoreIndexDir()
+		var cmd *exec.Cmd
+		var desktop *desktopRun
+		if name == "shell" {
+			key, launcher := d.desktopSelection()
+			var err error
+			cmd, desktop, err = d.desktopCommand(key, launcher)
+			if err != nil {
+				d.fallbackDesktop(desktop, err.Error())
+				if desktop.key == styleXPilotKey {
+					d.waitSurfaceRetry(name, backoff)
+					backoff = capDur(backoff*2, 30*time.Second)
+				}
+				continue
+			}
+		} else {
+			cmd = exec.Command("qs", qsSelect(name)...)
+			cmd.Env = qsEnv()
 		}
 		// Keep the surface's own output: a config that fails to load reports on
 		// stdout and a loader failure on stderr, and without both a black screen
@@ -1067,24 +1154,53 @@ func (d *daemon) supervise(name string) {
 			cmd.Stdout = logFile
 			cmd.Stderr = logFile
 		}
-		if err := cmd.Start(); err != nil {
-			if desktop != nil && desktop.shima {
-				os.Remove(desktop.ready)
-				d.fallbackDesktop(desktop, err.Error())
+		exited := make(chan struct{})
+		d.mu.Lock()
+		stopping := d.closed
+		if !stopping {
+			err = cmd.Start()
+			if err == nil {
+				d.proc[name] = cmd
+				if desktop != nil {
+					desktop.exited = exited
+					d.desktop = desktop
+					activeShimaRoot.Store(desktop.root)
+				}
 			}
-			time.Sleep(backoff)
+		}
+		d.mu.Unlock()
+		if stopping || err != nil {
+			if logFile != nil {
+				logFile.Close()
+			}
+			if desktop != nil && desktop.ready != "" {
+				_ = os.Remove(desktop.ready)
+			}
+			if stopping {
+				return
+			}
+			if desktop != nil && desktop.shima {
+				d.fallbackDesktop(desktop, err.Error())
+			} else {
+				d.recordSurfaceFailure(name, err.Error())
+			}
+			d.waitSurfaceRetry(name, backoff)
 			backoff = capDur(backoff*2, 30*time.Second)
 			continue
 		}
-		d.mu.Lock()
-		d.proc[name] = cmd
-		d.mu.Unlock()
 		if parkable(name) {
 			d.markHidden(name)
 		}
-		exited := make(chan struct{})
+		if desktop != nil && !desktop.shima {
+			d.recordSurfaceFailure(name, "")
+		}
+		var watched chan struct{}
 		if desktop != nil {
-			go d.watchDesktop(cmd, desktop, exited, 30*time.Second)
+			watched = make(chan struct{})
+			go func() {
+				defer close(watched)
+				d.watchDesktop(cmd, desktop, exited, desktopReadinessTimeout)
+			}()
 		}
 		if name == "shell" && (desktop == nil || !desktop.shima) {
 			// A shell that stays up past its crash window is the desktop coming
@@ -1099,7 +1215,8 @@ func (d *daemon) supervise(name string) {
 		_ = cmd.Wait()
 		close(exited)
 		if desktop != nil {
-			d.restoreAfterShima(desktop, cmd)
+			<-watched
+			d.restoreAfterShima(desktop, cmd, logPath)
 		}
 		killedHolding := <-heldAtKill
 		if name == "shell" && d.keypress != nil {
@@ -1125,6 +1242,9 @@ func (d *daemon) supervise(name string) {
 
 		d.mu.Lock()
 		delete(d.proc, name)
+		if desktop != nil {
+			d.desktop = nil
+		}
 		d.mu.Unlock()
 
 		select {
@@ -1139,23 +1259,25 @@ func (d *daemon) supervise(name string) {
 		if killedHolding > 0 {
 			why := fmt.Sprintf("killed holding %d MiB, over its %d MiB memory ceiling",
 				killedHolding>>20, memoryLimit>>20)
-			d.failMu.Lock()
-			d.lastFail[name] = why
-			d.failMu.Unlock()
+			d.recordSurfaceFailure(name, why)
 			fmt.Fprintf(os.Stderr, "%s %s\n", name, why)
 			// A leak that comes back on every start must not turn into a kill loop.
 			backoff = capDur(backoff*2, 30*time.Second)
-			time.Sleep(backoff)
+			d.waitSurfaceRetry(name, backoff)
+		} else if desktop != nil && desktop.key == styleXPilotKey {
+			if desktop.readySeen.Load() && time.Since(start) >= 3*time.Second {
+				backoff = time.Second
+			}
+			d.waitSurfaceRetry(name, backoff)
+			backoff = capDur(backoff*2, 30*time.Second)
 		} else if time.Since(start) < 3*time.Second {
 			if line := tailLine(logPath); line != "" {
-				d.failMu.Lock()
-				d.lastFail[name] = line
-				d.failMu.Unlock()
+				d.recordSurfaceFailure(name, line)
 				fmt.Fprintf(os.Stderr, "%s died at once: %s\n", name, line)
 			}
 			// Back off exponentially so a crash loop cannot spin the CPU.
 			backoff = capDur(backoff*2, 30*time.Second)
-			time.Sleep(backoff)
+			d.waitSurfaceRetry(name, backoff)
 		} else {
 			// Healthy run that exited (a reload or SIGTERM): respawn at once so
 			// the surface does not blink out for a backoff interval.
@@ -1211,11 +1333,19 @@ func (d *daemon) setGate(name string, want bool) {
 		return
 	}
 	d.mu.Lock()
-	cmd := d.proc[name]
+	d.stopSurfaceLocked(name, d.proc[name])
 	d.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+}
+
+func (d *daemon) stopSurfaceLocked(name string, cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
 	}
+	if name == "shell" && d.desktop != nil {
+		stopDesktop(cmd, d.desktop, d.desktop.exited)
+		return
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
 }
 
 func (d *daemon) signalQuit() {
@@ -1272,6 +1402,11 @@ func (d *daemon) handle(conn net.Conn) {
 		return
 	}
 	cmd := strings.TrimSpace(line)
+	if cmd == "reload" || strings.HasPrefix(cmd, "reload ") {
+		// A managed desktop can take 30s just to publish its ready marker.
+		// Keep the server's write deadline above the whole covered reload.
+		_ = conn.SetWriteDeadline(time.Now().Add(44 * time.Second))
+	}
 	// The keyring island returns the typed secret on a second line so it never
 	// reaches a command line (and thus world-readable /proc/<pid>/cmdline).
 	if strings.HasPrefix(cmd, "keyring-respond") {
@@ -1853,21 +1988,41 @@ func (d *daemon) voice() string {
 // on the same error is what made `ryoku reload` look like it does nothing on a
 // black screen.
 func (d *daemon) reload() string {
+	d.mu.Lock()
+	if pass := d.reloading; pass != nil {
+		d.mu.Unlock()
+		<-pass.done
+		return pass.reply
+	}
+	pass := &reloadPass{done: make(chan struct{})}
+	d.reloading = pass
+	d.mu.Unlock()
+
+	pass.reply = d.reloadComponents()
+	d.mu.Lock()
+	d.reloading = nil
+	close(pass.done)
+	d.mu.Unlock()
+	return pass.reply
+}
+
+func (d *daemon) reloadComponents() string {
 	_ = beginReloadCover()
 	d.mu.Lock()
 	was := make(map[string]int, len(d.proc))
-	procs := make([]*exec.Cmd, 0, len(d.proc))
 	for name, c := range d.proc {
 		if c != nil && c.Process != nil {
 			was[name] = c.Process.Pid
-			procs = append(procs, c)
+			d.stopSurfaceLocked(name, c)
 		}
 	}
 	d.mu.Unlock()
-	for _, c := range procs {
-		_ = c.Process.Signal(syscall.SIGTERM)
+	d.wakeDesktopRetry()
+	timeout := 12 * time.Second
+	if key, _ := d.desktopSelection(); key != "native" {
+		timeout = desktopReadinessTimeout + 7*time.Second
 	}
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for _, c := range components {
 		if !startsAtBoot(c) {
 			continue
@@ -1878,13 +2033,7 @@ func (d *daemon) reload() string {
 		// reply exists for.
 		fresh, freshAt := 0, time.Time{}
 		for {
-			d.mu.Lock()
-			cmd := d.proc[c.name]
-			d.mu.Unlock()
-			pid := 0
-			if cmd != nil && cmd.Process != nil {
-				pid = cmd.Process.Pid
-			}
+			pid := d.reloadReadyPID(c.name)
 			if pid != 0 && pid != was[c.name] {
 				if pid != fresh {
 					fresh, freshAt = pid, time.Now()
@@ -1896,18 +2045,41 @@ func (d *daemon) reload() string {
 				break
 			}
 			if time.Now().After(deadline) {
-				d.failMu.Lock()
-				why := d.lastFail[c.name]
-				d.failMu.Unlock()
+				why := d.surfaceFailure(c.name)
 				if why == "" {
 					why = "see " + surfaceLog(c.name)
 				}
 				return fmt.Sprintf("err reload: %s did not stay up: %s", c.name, why)
 			}
+			select {
+			case <-d.quit:
+				return "err reload: daemon is stopping"
+			default:
+			}
 			time.Sleep(150 * time.Millisecond)
 		}
 	}
 	return "ok"
+}
+
+func (d *daemon) reloadReadyPID(name string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	cmd := d.proc[name]
+	if cmd == nil || cmd.Process == nil {
+		return 0
+	}
+	if run := d.desktop; name == "shell" && run != nil {
+		if run.intentional.Load() || (run.shima && !run.readySeen.Load()) {
+			return 0
+		}
+		select {
+		case <-run.exited:
+			return 0
+		default:
+		}
+	}
+	return cmd.Process.Pid
 }
 
 func (d *daemon) status() string {

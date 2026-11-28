@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	wm "ryoku-wm"
 )
 
@@ -29,6 +31,8 @@ var activeShimaRoot atomic.Value
 const styleXDevSelectionPrefix = "style-x-dev:"
 const styleXPilotRoot = "/opt/ryoku/style-x"
 const styleXPilotKey = "style-x-pilot"
+const desktopReadinessTimeout = 30 * time.Second
+const shimaReadyPrefix = "ryoku-shima-ready-"
 
 func isStyleXRun(key string) bool {
 	return key == styleXPilotKey || strings.HasPrefix(key, styleXDevSelectionPrefix)
@@ -53,6 +57,16 @@ func activeStyleXRuntime() string {
 
 func (d *daemon) styleXRuntime(args []string) string {
 	if len(args) == 0 {
+		if style, runtime := d.desktopPreferences(); style == "iris" && runtime == "pilot" {
+			if d.reloadReadyPID("shell") != 0 && activeStyleXRuntime() == "pilot" {
+				return "pilot"
+			}
+			why := d.surfaceFailure("shell")
+			if why == "" {
+				why = "waiting for the managed desktop"
+			}
+			return "err bar runtime: Style-X pilot unavailable: " + why
+		}
 		return activeStyleXRuntime()
 	}
 	if len(args) != 1 || (args[0] != "pilot" && args[0] != "embedded") {
@@ -76,6 +90,7 @@ func (d *daemon) styleXRuntime(args []string) string {
 	d.mu.Lock()
 	d.shimaBlocked = false
 	d.mu.Unlock()
+	d.wakeDesktopRetry()
 	return "ok"
 }
 
@@ -85,19 +100,24 @@ type desktopRun struct {
 	key         string
 	ready       string
 	coverToken  string
+	exited      <-chan struct{}
+	readySeen   atomic.Bool
 	intentional atomic.Bool
 	failed      atomic.Bool
 }
 
-func (d *daemon) desktopSelection() (string, string) {
-	style := ""
-	var runtime string
+func (d *daemon) desktopPreferences() (style, runtime string) {
 	if d.settings != nil {
 		d.settings.mu.Lock()
 		style, _ = d.settings.raw["barStyle"].(string)
 		runtime, _ = d.settings.raw["styleXRuntime"].(string)
 		d.settings.mu.Unlock()
 	}
+	return style, runtime
+}
+
+func (d *daemon) desktopSelection() (string, string) {
+	style, runtime := d.desktopPreferences()
 	if style != "iris" {
 		d.mu.Lock()
 		d.shimaBlocked = false
@@ -107,6 +127,14 @@ func (d *daemon) desktopSelection() (string, string) {
 			d.shimaPrevious = style
 			d.mu.Unlock()
 		}
+		return "native", ""
+	}
+	// Do not launch the embedded desktop when the pilot is unavailable.
+	// Deliberate recovery stays available even if the pilot package is gone.
+	switch runtime {
+	case "pilot":
+		return styleXPilotKey, filepath.Join(styleXPilotRoot, "launch")
+	case "embedded":
 		return "native", ""
 	}
 	d.mu.Lock()
@@ -124,13 +152,6 @@ func (d *daemon) desktopSelection() (string, string) {
 				return styleXDevSelectionPrefix + launcher, launcher
 			}
 		}
-	}
-	if runtime == "pilot" && d.styleXSession() {
-		launcher := filepath.Join(styleXPilotRoot, "launch")
-		if _, err := os.Stat(launcher); err == nil {
-			return styleXPilotKey, launcher
-		}
-		return "native", ""
 	}
 	// Keep the vendored iRiS scene as the default until native Arch sessions
 	// validate the standalone upstream shell. No existing installation changes.
@@ -151,17 +172,24 @@ func (d *daemon) desktopSelection() (string, string) {
 	return path, path
 }
 
-func (d *daemon) desktopCommand() (*exec.Cmd, *desktopRun, error) {
-	key, launcher := d.desktopSelection()
+func (d *daemon) desktopCommand(key, launcher string) (*exec.Cmd, *desktopRun, error) {
 	run := &desktopRun{key: key, shima: launcher != ""}
 	if !run.shima {
-		activeShimaRoot.Store("")
 		cmd := exec.Command("qs", qsSelect("shell")...)
 		cmd.Env = qsEnv()
 		return cmd, run, nil
 	}
+	if key == styleXPilotKey && !d.styleXSession() {
+		return nil, run, fmt.Errorf("the Style-X pilot requires Hyprland")
+	}
 	out, err := exec.Command(launcher, "--root").Output()
 	if err != nil {
+		if key == styleXPilotKey {
+			if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+				return nil, run, fmt.Errorf("pilot runtime discovery: %s", strings.TrimSpace(string(exit.Stderr)))
+			}
+			return nil, run, fmt.Errorf("pilot runtime discovery: %w", err)
+		}
 		return nil, run, fmt.Errorf("Shima runtime discovery: %w", err)
 	}
 	root := strings.TrimSpace(string(out))
@@ -175,7 +203,7 @@ func (d *daemon) desktopCommand() (*exec.Cmd, *desktopRun, error) {
 	if dir == "" {
 		return nil, run, fmt.Errorf("Shima requires XDG_RUNTIME_DIR")
 	}
-	file, err := os.CreateTemp(dir, "ryoku-shima-ready-")
+	file, err := os.CreateTemp(dir, shimaReadyPrefix)
 	if err != nil {
 		return nil, run, err
 	}
@@ -195,7 +223,6 @@ func (d *daemon) desktopCommand() (*exec.Cmd, *desktopRun, error) {
 			}
 		}
 	}
-	activeShimaRoot.Store(root)
 	return cmd, run, nil
 }
 
@@ -222,6 +249,17 @@ func terminateDesktop(cmd *exec.Cmd, group bool, exited <-chan struct{}) {
 	}()
 }
 
+func stopDesktop(cmd *exec.Cmd, run *desktopRun, exited <-chan struct{}) {
+	select {
+	case <-exited:
+		return
+	default:
+	}
+	if run.intentional.CompareAndSwap(false, true) {
+		terminateDesktop(cmd, run.shima, exited)
+	}
+}
+
 func (d *daemon) watchDesktop(cmd *exec.Cmd, run *desktopRun, exited <-chan struct{}, timeout time.Duration) {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -232,19 +270,22 @@ func (d *daemon) watchDesktop(cmd *exec.Cmd, run *desktopRun, exited <-chan stru
 		case <-exited:
 			return
 		case <-d.quit:
-			run.intentional.Store(true)
-			terminateDesktop(cmd, run.shima, exited)
+			stopDesktop(cmd, run, exited)
 			return
 		case <-tick.C:
+			if run.intentional.Load() {
+				return
+			}
 			wanted, _ := d.desktopSelection()
 			if wanted != run.key {
-				run.intentional.Store(true)
-				terminateDesktop(cmd, run.shima, exited)
+				stopDesktop(cmd, run, exited)
 				return
 			}
 			if !ready {
 				ready = shimaReady(run.ready, cmd.Process.Pid)
 				if ready {
+					d.recordSurfaceFailure("shell", "")
+					run.readySeen.Store(true)
 					go recordBootOK(exited)
 					if run.coverToken != "" {
 						go finishManagedReloadCover(run.coverToken, exited)
@@ -276,10 +317,11 @@ func finishManagedReloadCover(token string, exited <-chan struct{}) {
 	}
 }
 
-func (d *daemon) restoreAfterShima(run *desktopRun, cmd *exec.Cmd) {
+func (d *daemon) restoreAfterShima(run *desktopRun, cmd *exec.Cmd, logPath string) {
 	if !run.shima {
 		return
 	}
+	activeShimaRoot.Store("")
 	defer os.Remove(run.ready)
 	cleanupShimaWindows(run.root, run.ready)
 	// Process children used for shell watchers must not survive the root.
@@ -292,6 +334,19 @@ func (d *daemon) restoreAfterShima(run *desktopRun, cmd *exec.Cmd) {
 	if run.intentional.Load() {
 		return
 	}
+	// A managed process can cleanly exit on SIGTERM. Only the requested
+	// stop above classifies the installed pilot as intentional.
+	if run.key == styleXPilotKey {
+		reason := cmd.ProcessState.String()
+		if run.failed.Load() {
+			reason = "timed out waiting for readiness"
+		}
+		if line := tailLine(logPath); line != "" {
+			reason += ": " + line
+		}
+		d.fallbackDesktop(run, reason)
+		return
+	}
 	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok &&
 		status.Signaled() && status.Signal() == syscall.SIGTERM && !run.failed.Load() {
 		return
@@ -300,6 +355,11 @@ func (d *daemon) restoreAfterShima(run *desktopRun, cmd *exec.Cmd) {
 }
 
 func (d *daemon) fallbackDesktop(run *desktopRun, reason string) {
+	if run.key == styleXPilotKey {
+		d.recordSurfaceFailure("shell", reason)
+		fmt.Fprintf(os.Stderr, "Style-X pilot failed: %s; retrying (select `bar runtime embedded` to recover)\n", reason)
+		return
+	}
 	if !isStyleXRun(run.key) {
 		d.fallbackShima(reason)
 		return
@@ -434,6 +494,203 @@ func (d *daemon) changeShimaFamily(family string, panels []string) error {
 	}
 	path := filepath.Join(ryokuConfigDir(), "shima", "config.json")
 	return writeShimaFamily(path, family, panels)
+}
+
+// styleXRoot selects only the desktop config, never a helper in the tree or
+// an IPC client. Until checked against /proc/PID/exe, argv is only a prefilter.
+func styleXRoot(argv []string, previewRoot string) string {
+	if len(argv) < 3 {
+		return ""
+	}
+	switch filepath.Base(argv[0]) {
+	case "qs", "quickshell", "inir-shell":
+	default:
+		return ""
+	}
+	for i := 1; i < len(argv)-1; i++ {
+		if argv[i] != "-p" && argv[i] != "--path" {
+			continue
+		}
+		if instanceTail(argv[1:i]) && instanceTail(argv[i+2:]) {
+			path := filepath.Clean(argv[i+1])
+			for _, root := range [...]string{styleXPilotRoot, previewRoot} {
+				if root != "" && (path == root || path == filepath.Join(root, "shell.qml")) {
+					return root
+				}
+			}
+		}
+		break
+	}
+	return ""
+}
+
+func managedStyleXEnv(environ, runtime, display, sessionKey, signature string) bool {
+	if !filepath.IsAbs(runtime) || display == "" || sessionKey == "" || signature == "" {
+		return false
+	}
+	var managed, marker, sameRuntime, sameDisplay, sameSignature bool
+	for kv := range strings.SplitSeq(environ, "\x00") {
+		key, value, _ := strings.Cut(kv, "=")
+		switch key {
+		case "RYOKU_SHIMA_MANAGED":
+			managed = value == "1"
+		case "RYOKU_SHIMA_READY_FILE":
+			// The old owner deletes this file even if a detached shell inherited
+			// it. Check provenance in the environment, not on disk.
+			suffix, ok := strings.CutPrefix(value, filepath.Join(runtime, shimaReadyPrefix))
+			_, err := strconv.ParseUint(suffix, 10, 32)
+			marker = ok && err == nil
+		case "XDG_RUNTIME_DIR":
+			sameRuntime = value == runtime
+		case "WAYLAND_DISPLAY":
+			sameDisplay = value == display
+		case sessionKey:
+			sameSignature = value == signature
+		}
+	}
+	return managed && marker && sameRuntime && sameDisplay && sameSignature
+}
+
+// reapStyleXStrays is deliberately separate from the generic component sweep:
+// user-launched apps can be descendants of an orphan; only stop its root.
+func (d *daemon) reapStyleXStrays() error {
+	runtime, display := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("WAYLAND_DISPLAY")
+	if !filepath.IsAbs(runtime) || display == "" {
+		return nil
+	}
+	var sessionKey, signature string
+	for _, key := range wm.SessionHandles() {
+		if value := os.Getenv(key); value != "" {
+			if sessionKey != "" {
+				return nil // Ambiguous session: do not signal a process.
+			}
+			sessionKey, signature = key, value
+		}
+	}
+	if sessionKey == "" {
+		return nil
+	}
+	previewRoot := ""
+	if path := os.Getenv("RYOKU_IRIS_DEV_ROOT"); runtime == "/run/p" && filepath.IsAbs(path) {
+		previewRoot = filepath.Clean(path)
+	}
+	var binary os.FileInfo
+	if qs, err := exec.LookPath("qs"); err == nil {
+		binary, _ = os.Stat(qs)
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return err
+	}
+	mine := d.ownedPids()
+	home := os.Getenv("HOME")
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		config = filepath.Join(home, ".config")
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == os.Getpid() || mine[pid] {
+			continue
+		}
+		dir := filepath.Join("/proc", entry.Name())
+		args, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+		if err != nil || styleXRoot(strings.Split(strings.TrimRight(string(args), "\x00"), "\x00"), previewRoot) == "" {
+			continue
+		}
+		// Pin the PID before collecting evidence again. Even if the PID is
+		// recycled during the /proc reads, signaling cannot reach its successor.
+		fd, pinErr := unix.PidfdOpen(pid, 0)
+		if pinErr == unix.ESRCH {
+			continue
+		}
+		args, err = os.ReadFile(filepath.Join(dir, "cmdline"))
+		if err == nil && styleXRoot(strings.Split(strings.TrimRight(string(args), "\x00"), "\x00"), previewRoot) != "" {
+			status, _ := os.ReadFile(filepath.Join(dir, "status"))
+			uid, ok := processEffectiveUID(status)
+			env, _ := os.ReadFile(filepath.Join(dir, "environ"))
+			if ok && uid == os.Geteuid() && managedStyleXEnv(string(env), runtime, display, sessionKey, signature) &&
+				sameSessionEnv(string(env), home, config) && styleXExecutable(filepath.Join(dir, "exe"), binary) {
+				if pinErr != nil {
+					return fmt.Errorf("pin managed Style-X orphan %d: %w", pid, pinErr)
+				}
+				err = stopStyleXStray(fd, pid)
+			}
+		} else {
+			err = nil // the candidate exited or changed before validation
+		}
+		if pinErr == nil {
+			_ = unix.Close(fd)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func styleXExecutable(procExe string, current os.FileInfo) bool {
+	exe, err := os.Stat(procExe)
+	if err != nil {
+		return false
+	}
+	if current != nil && os.SameFile(exe, current) {
+		return true
+	}
+	// Package replacement changes the inode and may even leave `qs` dangling.
+	// Trust only the kernel's executable path at the packaged Arch locations,
+	// never argv[0] or a same-named copy in a writable directory.
+	path, err := os.Readlink(procExe)
+	st, _ := exe.Sys().(*syscall.Stat_t)
+	return err == nil && trustedStyleXExecutable(path, st)
+}
+
+func trustedStyleXExecutable(path string, st *syscall.Stat_t) bool {
+	if st == nil || st.Uid != 0 || st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Mode&0022 != 0 {
+		return false
+	}
+	switch strings.TrimSuffix(path, " (deleted)") {
+	case "/usr/bin/qs", "/usr/bin/quickshell":
+		return true
+	}
+	return false
+}
+
+func stopStyleXStray(fd, pid int) error {
+	for _, step := range [...]struct {
+		signal unix.Signal
+		wait   time.Duration
+	}{{unix.SIGTERM, 2 * time.Second}, {unix.SIGKILL, time.Second}} {
+		err := unix.PidfdSendSignal(fd, step.signal, nil, 0)
+		if err == unix.ESRCH {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("stop managed Style-X orphan %d: %w", pid, err)
+		}
+		deadline := time.Now().Add(step.wait)
+		fds := [1]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		for {
+			n, err := unix.Poll(fds[:], int(max(0, time.Until(deadline).Milliseconds())))
+			if err == unix.EINTR {
+				if time.Now().Before(deadline) {
+					continue
+				}
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("wait for managed Style-X orphan %d: %w", pid, err)
+			}
+			if n == 0 {
+				break
+			}
+			if fds[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0 {
+				return nil
+			}
+			return fmt.Errorf("unexpected pidfd event for managed Style-X orphan %d: %d", pid, fds[0].Revents)
+		}
+	}
+	return fmt.Errorf("managed Style-X orphan %d is still running", pid)
 }
 
 func ownedShimaWindow(argv []string, environ, root, token string) bool {

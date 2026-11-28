@@ -7,14 +7,23 @@ readonly remote="https://github.com/$repo.git"
 readonly branch=refs/heads/code-zero/shell
 readonly package=ryoku-style-x-pilot
 readonly fingerprint=E8837C21F19B66BCBE2101CB4953581BDC44A140
+readonly bridge_version=2.33.87-12 migration_version=2.33.87-13
+readonly bridge_tag="style-x-$bridge_version" migration_tag="style-x-$migration_version"
+readonly bridge_shell=1:1.1.1.r6235.g3f4f6ee.czlab-5 migration_shell=1:1.1.1.r6235.g3f4f6ee.czlab-6
 
 usage() {
   cat <<'EOF'
-Usage: publish-style-x.sh [--publish [--reuse DIR]] COMMIT NOTES_FILE
+Usage: publish-style-x.sh [--bridge] [--publish [--reuse DIR]] COMMIT NOTES_FILE
 
 Build and sign the native pilot and any packages pinned for the selected release.
 Without --publish this only produces local artifacts. Use --publish --reuse
 with the printed artifact directory to publish or retry without rebuilding.
+
+For the Style-X 2.33.87 migration, prepare both bundles from the same commit.
+Publish -13 first as a public prerelease; then publish -12 with --bridge to
+make it /latest. Legacy helpers must keep seeing the compatible bridge there.
+For future releases, keep the two migration assets public and /latest frozen.
+The migrated helper discovers newer signed bundles among public prereleases.
 
 RYOKU_STYLE_X_INIR       local iNiR checkout (default: ../iNiR beside Code-Zero)
 RYOKU_STYLE_X_INIR_HUB   local Hub checkout (default: local/inir-hub in Code-Zero)
@@ -28,10 +37,12 @@ die() { printf '%s: %s\n' "${0##*/}" "$*" >&2; exit 1; }
 log() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
 
 publish=false
+bridge=false
 reuse=
 while (( $# )); do
   case $1 in
     --publish) publish=true; shift ;;
+    --bridge) bridge=true; shift ;;
     --reuse)
       (( $# >= 2 )) && [[ -n $2 ]] || die '--reuse requires an artifact directory'
       reuse=$2; shift 2 ;;
@@ -148,6 +159,8 @@ else
     umask 022
     cd -- "$worktree/release/repo/style-x-pilot" || exit 1
     export RYOKU_STYLE_X_INIR="$inir" RYOKU_STYLE_X_INIR_HUB="$hub" SRCDEST="$srcdest"
+    export RYOKU_STYLE_X_BRIDGE=0
+    if [[ $bridge == true ]]; then RYOKU_STYLE_X_BRIDGE=1; fi
     export BUILDDIR="$scratch/build" PKGDEST="$scratch/assets" LOGDEST="$scratch" SRCPKGDEST="$scratch"
     makepkg --nosign --nodeps
   ) || die 'makepkg did not build the pilot from the selected revision'
@@ -162,6 +175,20 @@ version=${BASH_REMATCH[1]}
 package_arch=${BASH_REMATCH[3]}
 [[ -n $reuse || $arch == "$package_arch" ]] || die 'package architecture does not match the build host'
 tag=style-x-$version
+if [[ $bridge == true ]]; then
+  [[ $version == "$bridge_version" ]] || die "--bridge requires pilot $bridge_version"
+elif [[ $version != "$migration_version" ]]; then
+  (( $(vercmp "$version" "$migration_version") > 0 )) ||
+    die "expected $migration_version or newer (use --bridge for $bridge_version)"
+fi
+next_tag=
+prerelease=true
+make_latest=false
+if [[ $bridge == true ]]; then
+  next_tag=$migration_tag
+  prerelease=false
+  make_latest=true
+fi
 bsdtar -xOf "$pkg" .PKGINFO > "$scratch/pkginfo" || die 'cannot extract .PKGINFO from the package'
 awk -F ' = ' -v name="$package" -v version="$version" -v arch="$package_arch" '
     $1 == "pkgname" { names++; if ($2 != name) bad = 1 }
@@ -173,6 +200,7 @@ awk -F ' = ' -v name="$package" -v version="$version" -v arch="$package_arch" '
 # Additional packages are pinned in the selected commit. Keep desktop
 # components separate in the manifest so pre-Quick Apps helpers can bootstrap.
 app_plan=$(git -C "$root" show "$revision:release/repo/style-x-pilot/$version.apps.tsv" 2>/dev/null || true)
+[[ $bridge == false || -z $app_plan ]] || die 'the protocol bridge must only ship the pilot'
 app_assets=()
 app_packages='{}'
 component_packages='{}'
@@ -219,10 +247,16 @@ while read -r app app_version extra; do
 done <<< "$app_plan"
 
 shell_min=$(awk -F ' = ' '$1 == "depend" && sub(/^ryoku-shell>=/, "", $2) { print $2 }' "$scratch/pkginfo")
+case $version in
+  "$bridge_version") [[ $shell_min == "$bridge_shell" ]] || die "the bridge must retain supervisor minimum $bridge_shell" ;;
+  "$migration_version") [[ $shell_min == "$migration_shell" ]] || die "the migration requires supervisor $migration_shell" ;;
+  *) (( $(vercmp "$shell_min" "$migration_shell") >= 0 )) ||
+       die "future releases require a supervisor at least as new as $migration_shell" ;;
+esac
 shell_assets=()
 companion=null
 shell_pkgs=("$scratch/assets"/ryoku-shell-*.pkg.tar.zst)
-if [[ -n $shell_min && -z $app_plan ]]; then
+if [[ $bridge == false ]]; then
   [[ $package_arch == x86_64 && $shell_min =~ ^1:([A-Za-z0-9.]+)-([0-9]+)$ ]] ||
     die 'invalid ryoku-shell companion version or architecture'
   shell_pkgver=${BASH_REMATCH[1]}
@@ -265,8 +299,10 @@ pkg_size=$(stat -c '%s' -- "$pkg")
 jq -cnS --arg package "$package" --arg version "$version" --arg tag "$tag" \
   --arg revision "$revision" --rawfile notes "$scratch/notes" --arg arch "$package_arch" \
   --arg name "$name" --arg sha256 "${pkg_hash%% *}" --argjson size "$pkg_size" \
-  --argjson companion "$companion" --argjson apps "$app_packages" --argjson components "$component_packages" \
+  --arg next "$next_tag" --argjson companion "$companion" --argjson apps "$app_packages" \
+  --argjson components "$component_packages" \
   '{schema:1, $package, $version, $tag, $revision, $notes, assets:{($arch):{$name, $sha256, $size}}}
+    | if $next == "" then . else . + {$next} end
     | if $companion == null then . else . + {companion:{($arch):$companion}} end
     | if $apps == {} then . else . + {apps:{($arch):$apps}} end
     | if $components == {} then . else . + {components:{($arch):$components}} end' \
@@ -308,6 +344,15 @@ verify_signature manifest --output "$scratch/manifest.verified" --decrypt "$mani
 cmp -s -- "$scratch/manifest.json" "$scratch/manifest.verified" || die 'signed manifest does not match the selected commit, notes and package'
 assets=("$manifest" "$pkg" "$pkg.sig" "${shell_assets[@]}" "${app_assets[@]}")
 asset_names=("${assets[@]##*/}")
+for asset in "${assets[@]}"; do
+  case ${asset##*/} in
+    code-zero.asc) limit=$((64 * 1024)) ;;
+    *.sig) limit=$((16 * 1024)) ;;
+    *) limit=$((128 * 1024 * 1024)) ;;
+  esac
+  size=$(stat -c '%s' -- "$asset")
+  (( size > 0 && size <= limit )) || die "artifact outside updater size limit: ${asset##*/}"
+done
 if [[ -z $reuse ]]; then
   out=${XDG_STATE_HOME:-$HOME/.local/state}/code-zero/style-x-releases
   mkdir -p -- "$out"
@@ -324,7 +369,97 @@ fi
 export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
 host_repo=github.com/$repo
 release_fields=databaseId,tagName,targetCommitish,isDraft,isPrerelease,body,url
+git -C "$root" show "$revision:release/repo/style-x-pilot/code-zero-update" > "$scratch/channel-helper" ||
+  die 'selected commit does not contain the Style-X channel helper'
+"${verify_gpg[@]}" --export "$fingerprint" > "$scratch/release.gpg" || die 'could not export the verification keyring'
+mkdir -- "$scratch/channel"
 release_view() { gh release view "$tag" --repo "$host_repo" --json "$release_fields"; }
+
+read_latest() {
+  local error
+  if ! latest=$(gh release view --repo "$host_repo" --json tagName --jq .tagName 2> "$scratch/latest-error"); then
+    error=$(< "$scratch/latest-error")
+    [[ $error == 'release not found' ]] || die "could not read the latest release: $error"
+    latest=
+  fi
+}
+
+verify_public_channel() {
+  python3 -IB - "$scratch" "$@" <<'PY' || die 'public channel verification failed; retry with --reuse if GitHub is still propagating'
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+scratch, mode, wanted, local_manifest = sys.argv[1:]
+scratch = Path(scratch)
+loader = importlib.machinery.SourceFileLoader("channel", str(scratch / "channel-helper"))
+update = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(update)
+update.KEYRING = str(scratch / "release.gpg")
+
+try:
+    with tempfile.TemporaryDirectory(dir=scratch / "channel") as tmp:
+        directory = Path(tmp)
+        releases = update.live_releases(directory)
+        if update.MIGRATION_TAG not in releases:
+            raise update.UpdateError(f"{update.MIGRATION_TAG} is missing from the public release list")
+        if mode == "next":
+            head = update.live_candidate(releases, update.MIGRATION_VERSION)
+            _, release = update.read_live_release(directory, head, releases[head])
+            if not update.newer(wanted.removeprefix("style-x-"), release["version"]):
+                raise update.UpdateError(f"{wanted} is not newer than the public channel head {head}")
+        else:
+            if wanted not in releases:
+                raise update.UpdateError(f"{wanted} is missing from the public release list")
+            signed, _ = update.read_live_release(directory, wanted, releases[wanted])
+            if update.sha256(signed) != update.sha256(Path(local_manifest)):
+                raise update.UpdateError(f"public manifest for {wanted} differs from the verified bundle")
+            if mode == "head" and update.live_candidate(releases, update.MIGRATION_VERSION) != wanted:
+                raise update.UpdateError(f"{wanted} is not the public channel head")
+except (update.UpdateError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+    sys.exit(str(error))
+PY
+}
+
+check_channel() {
+  read_latest
+  case $version in
+    "$migration_version")
+      [[ $latest == style-x-2.33.87-11 || $latest == "$bridge_tag" ]] ||
+        die "expected the current compatible Style-X release at /latest before publishing $tag"
+      ;;
+    "$bridge_version")
+      [[ $latest == style-x-2.33.87-11 ]] ||
+        die "expected style-x-2.33.87-11 at /latest before publishing the bridge"
+      ;;
+    *)
+      [[ $latest == "$bridge_tag" ]] || die "/latest must remain $bridge_tag for legacy helpers"
+      verify_public_channel next "$tag" "$manifest"
+  esac
+}
+
+assert_migration_ready() {
+  local migration
+  migration=$(gh release view "$migration_tag" --repo "$host_repo" --json "$release_fields") ||
+    die "publish $migration_tag first; the bridge must not point to a missing release"
+  jq -e --arg tag "$migration_tag" --arg revision "$revision" '
+    .tagName == $tag and .targetCommitish == $revision and .isDraft == false and .isPrerelease == true
+  ' <<< "$migration" >/dev/null || die "$migration_tag must be a public prerelease from $revision"
+  (tag=$migration_tag; assert_tag_target required)
+  gh release download "$migration_tag" --repo "$host_repo" --pattern code-zero.asc --output "$scratch/migration.asc" ||
+    die "cannot download the signed manifest for $migration_tag"
+  verify_signature migration --output "$scratch/migration.json" --decrypt "$scratch/migration.asc"
+  jq -e --arg package "$package" --arg tag "$migration_tag" --arg version "$migration_version" \
+    --arg revision "$revision" --arg arch "$package_arch" --arg shell "$migration_shell" '
+    .schema == 1 and .package == $package and .tag == $tag and .version == $version and .revision == $revision
+    and .assets[$arch].name == "\($package)-\($version)-\($arch).pkg.tar.zst"
+    and .companion[$arch].version == $shell
+  ' "$scratch/migration.json" >/dev/null || die "$migration_tag is missing the signed migration for $package_arch"
+  verify_public_channel listed "$migration_tag" "$scratch/migration.asc"
+}
 
 assert_tag_target() {
   local ref="refs/tags/$tag" refs target
@@ -346,9 +481,9 @@ push_revision() {
 }
 
 validate_release() {
-  jq -e --arg tag "$tag" --arg revision "$revision" --rawfile notes "$scratch/notes" '
+  jq -e --arg tag "$tag" --arg revision "$revision" --argjson prerelease "$prerelease" --rawfile notes "$scratch/notes" '
       def trim: gsub("^\\s+|\\s+$"; "");
-      .tagName == $tag and .targetCommitish == $revision and .isPrerelease == false and
+      .tagName == $tag and .targetCommitish == $revision and .isPrerelease == $prerelease and
       ((.body // "" | trim) == ($notes | trim)) and (.isDraft | type == "boolean") and
       (.databaseId | type == "number")
   ' <<< "$release" >/dev/null || die 'existing release does not match this tag, commit and notes; nothing will be overwritten'
@@ -386,6 +521,7 @@ inspect_assets() {
 }
 
 assert_tag_target
+if [[ $bridge == true ]]; then assert_migration_ready; fi
 if ! release=$(release_view 2> "$scratch/release-error"); then
   error=$(< "$scratch/release-error")
   [[ $error == 'release not found' ]] || die "could not look up $tag: $error"
@@ -393,9 +529,13 @@ if ! release=$(release_view 2> "$scratch/release-error"); then
 fi
 pushed=false
 if [[ -z $release ]]; then
+  check_channel
+  release_type=()
+  if [[ $prerelease == true ]]; then release_type+=(--prerelease); fi
   push_revision
   gh release create "$tag" --repo "$host_repo" --target "$revision" --title "Style-X $version" \
-    --notes-file "$scratch/notes" --draft --latest=false >/dev/null || die 'could not create release draft; retry with --reuse'
+    --notes-file "$scratch/notes" --draft --latest=false "${release_type[@]}" >/dev/null ||
+    die 'could not create release draft; retry with --reuse'
   release=$(release_view) || die 'could not read the release draft; retry with --reuse'
   pushed=true
 fi
@@ -404,27 +544,41 @@ inspect_assets
 if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
   (( ${#missing[@]} == 0 )) || die 'published release is missing assets; it will not be modified'
   assert_tag_target required
+  if [[ $bridge == true ]]; then
+    read_latest
+    [[ $latest == "$bridge_tag" ]] || die "published bridge is not at /latest: $latest"
+  elif [[ $prerelease == true ]]; then
+    if [[ $version == "$migration_version" ]]; then
+      check_channel
+    else
+      read_latest
+      [[ $latest == "$bridge_tag" ]] || die "/latest must remain $bridge_tag for legacy helpers"
+    fi
+    verify_public_channel listed "$tag" "$manifest"
+  fi
   printf 'Status: already published\nURL: %s\n' "$(jq -r '.url' <<< "$release")"
   exit 0
 fi
-[[ $pushed == true ]] || push_revision
+if [[ $pushed == false ]]; then
+  check_channel
+  push_revision
+fi
 if (( ${#missing[@]} )); then
   gh release upload "$tag" --repo "$host_repo" "${missing[@]}" || die 'asset upload failed; draft retained, retry with --reuse'
   inspect_assets
 fi
 (( ${#missing[@]} == 0 )) || die 'draft is missing assets; retry with --reuse'
 assert_tag_target
-if latest=$(gh release view --repo "$host_repo" --json tagName --jq .tagName 2> "$scratch/latest-error"); then
-  if [[ $latest =~ ^style-x-([0-9]+(\.[0-9]+)+-[0-9]+)$ ]]; then
-    (( $(vercmp "$version" "${BASH_REMATCH[1]}") > 0 )) ||
-      die "$tag is not newer than the current release $latest"
-  fi
-else
-  latest_error=$(< "$scratch/latest-error")
-  [[ $latest_error == 'release not found' ]] || die "could not read the latest release: $latest_error"
-fi
+check_channel
 published=$(gh api --hostname github.com --method PATCH "repos/$repo/releases/$release_id" \
-  -F draft=false -f make_latest=true) || die 'could not publish draft; retry with --reuse'
-jq -e --arg tag "$tag" '.draft == false and .tag_name == $tag' <<< "$published" >/dev/null || die 'GitHub did not confirm publication'
+  -F draft=false -f "make_latest=$make_latest") || die 'could not publish draft; retry with --reuse'
+jq -e --arg tag "$tag" --argjson prerelease "$prerelease" \
+  '.draft == false and .tag_name == $tag and .prerelease == $prerelease' <<< "$published" >/dev/null ||
+  die 'GitHub did not confirm publication'
 assert_tag_target required
+if [[ $bridge == true || $version != "$migration_version" ]]; then
+  read_latest
+  [[ $latest == "$bridge_tag" ]] || die "expected /latest to remain $bridge_tag after publication"
+fi
+if [[ $bridge == false ]]; then verify_public_channel head "$tag" "$manifest"; fi
 printf 'Status: published\nURL: %s\n' "$(jq -r '.html_url' <<< "$published")"

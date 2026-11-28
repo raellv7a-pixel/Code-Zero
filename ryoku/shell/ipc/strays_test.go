@@ -10,39 +10,41 @@ import (
 	"time"
 )
 
-// The duplicate-desktop bug: a leftover quickshell rendering the shell was only
-// recognised when its argv matched the running daemon's mode character for
-// character, so a packaged daemon ("-c shell") never reaped a checkout's
-// leftover ("-p .../quickshell/shell") and both drew a desktop.
+// Resolve both selector forms without treating a same-named configuration
+// in an unrelated Quickshell as part of the Ryoku desktop.
 func TestSelectsComponentMatchesEitherSelectorForm(t *testing.T) {
-	byName := []string{"-c", "shell"}
-	byPath := []string{"-p", "/home/u/.config/quickshell/shell"}
+	installed := "/home/u/.config/quickshell"
+	checkout := "/repo/ryoku/shell/quickshell"
 
 	for _, tc := range []struct {
 		name string
 		argv []string
-		sel  []string
+		root []string
 		want bool
 	}{
-		{"same mode, by name", []string{"qs", "-c", "shell"}, byName, true},
-		{"packaged daemon finds a checkout leftover", []string{"qs", "-p", "/repo/ryoku/shell/quickshell/shell"}, byName, true},
-		{"checkout daemon finds a packaged leftover", []string{"qs", "-c", "shell"}, byPath, true},
-		{"long flags", []string{"qs", "--config", "shell"}, byName, true},
-		{"the other binary name", []string{"/usr/bin/quickshell", "-c", "shell"}, byName, true},
-		{"absolute qs path", []string{"/usr/bin/qs", "-c", "shell"}, byName, true},
-		{"another config is not ours", []string{"qs", "-c", "ryovm"}, byName, false},
-		{"an app path is not ours", []string{"qs", "-p", "/home/u/.config/quickshell/ryovm"}, byName, false},
-		{"an ipc client is not an instance", []string{"qs", "-c", "shell", "ipc", "call", "bar", "hide"}, byName, false},
-		{"a kill client is not an instance", []string{"qs", "-c", "shell", "kill"}, byName, false},
-		{"instance flags after the selector still draw a desktop", []string{"qs", "-c", "shell", "--no-duplicate", "--log-times"}, byName, true},
-		{"a daemonized instance is still an instance", []string{"qs", "-c", "shell", "-d"}, byName, true},
-		{"an option value is not a subcommand", []string{"qs", "-c", "shell", "--log-rules", "qt.*=false"}, byName, true},
-		{"a flagged checkout leftover is still a stray", []string{"qs", "-p", "/repo/ryoku/shell/quickshell/shell", "--no-duplicate"}, byName, true},
-		{"some other program", []string{"kitty", "-c", "shell"}, byName, false},
-		{"no selector", []string{"qs", "ipc", "call"}, byName, false},
+		{"by name", []string{"qs", "-c", "shell"}, nil, true},
+		{"exact checkout config", []string{"qs", "-p", checkout + "/shell"}, []string{installed, checkout}, true},
+		{"packaged config", []string{"qs", "-p", installed + "/shell"}, []string{installed}, true},
+		{"long flags", []string{"qs", "--config", "shell"}, nil, true},
+		{"the other binary name", []string{"/usr/bin/quickshell", "-c", "shell"}, nil, true},
+		{"absolute qs path", []string{"/usr/bin/qs", "-c", "shell"}, nil, true},
+		{"another config is not ours", []string{"qs", "-c", "ryovm"}, nil, false},
+		{"app path is not ours", []string{"qs", "-p", installed + "/ryovm"}, []string{installed}, false},
+		{"unrelated config named shell", []string{"qs", "-p", "/preview/protected/quickshell/shell"}, []string{installed, checkout}, false},
+		{"managed pilot is not native", []string{"qs", "-p", "/opt/ryoku/style-x"}, []string{installed}, false},
+		{"IPC client with selector last", []string{"qs", "ipc", "-c", "shell"}, nil, false},
+		{"option value before selector", []string{"qs", "--log-rules", "qt.*=false", "-c", "shell"}, nil, true},
+		{"IPC client", []string{"qs", "-c", "shell", "ipc", "call", "bar", "hide"}, nil, false},
+		{"kill client", []string{"qs", "-c", "shell", "kill"}, nil, false},
+		{"flags after selector", []string{"qs", "-c", "shell", "--no-duplicate", "--log-times"}, nil, true},
+		{"daemonized instance", []string{"qs", "-c", "shell", "-d"}, nil, true},
+		{"option value after selector", []string{"qs", "-c", "shell", "--log-rules", "qt.*=false"}, nil, true},
+		{"flagged checkout leftover", []string{"qs", "-p", checkout + "/shell", "--no-duplicate"}, []string{checkout}, true},
+		{"another binary", []string{"kitty", "-c", "shell"}, nil, false},
+		{"no selector", []string{"qs", "ipc", "call"}, nil, false},
 	} {
-		if got := selectsComponent(tc.argv, tc.sel); got != tc.want {
-			t.Errorf("%s: selectsComponent(%v, %v) = %v, want %v", tc.name, tc.argv, tc.sel, got, tc.want)
+		if got := selectsComponent(tc.argv, "shell", tc.root...); got != tc.want {
+			t.Errorf("%s: selectsComponent(%v, %v) = %v, want %v", tc.name, tc.argv, tc.root, got, tc.want)
 		}
 	}
 }

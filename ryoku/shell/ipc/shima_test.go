@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	wm "ryoku-wm"
 )
@@ -78,7 +82,7 @@ func TestStyleXPreviewRequiresIsolatedRuntimeAndPreservesSettings(t *testing.T) 
 	}
 }
 
-func TestStyleXPilotFallbackPreservesSettings(t *testing.T) {
+func TestStyleXPilotFailureKeepsSelectionAndPreferences(t *testing.T) {
 	d := shimaTestDaemon(t, "iris")
 	if err := d.settings.patch("styleXRuntime", json.RawMessage(`"pilot"`)); err != nil {
 		t.Fatal(err)
@@ -87,11 +91,12 @@ func TestStyleXPilotFallbackPreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeShimaRoot.Store(styleXPilotRoot)
-	t.Cleanup(func() { activeShimaRoot.Store("") })
 	d.fallbackDesktop(&desktopRun{key: styleXPilotKey}, "pilot failure")
-	if got := d.dispatch("bar runtime"); got != "embedded" || !d.shimaBlocked {
-		t.Fatalf("fallback runtime = %q, blocked = %t", got, d.shimaBlocked)
+	if got := d.dispatch("bar runtime"); !strings.Contains(got, "pilot unavailable: pilot failure") || d.shimaBlocked {
+		t.Fatalf("runtime = %q, blocked = %t", got, d.shimaBlocked)
+	}
+	if key, launcher := d.desktopSelection(); key != styleXPilotKey || launcher != filepath.Join(styleXPilotRoot, "launch") {
+		t.Fatalf("failed pilot changed selection to %q, %q", key, launcher)
 	}
 	after, err := os.ReadFile(d.settings.path)
 	if err != nil || string(before) != string(after) {
@@ -99,11 +104,72 @@ func TestStyleXPilotFallbackPreservesSettings(t *testing.T) {
 	}
 }
 
+func TestStyleXPilotUnexpectedCleanExitAndReadinessFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failed bool
+		want   string
+	}{
+		{"clean exit is unexpected", false, "exit status 0"},
+		{"readiness timeout", true, "timed out waiting for readiness"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := shimaTestDaemon(t, "iris")
+			if err := d.settings.patch("styleXRuntime", json.RawMessage(`"pilot"`)); err != nil {
+				t.Fatal(err)
+			}
+			run := &desktopRun{shima: true, key: styleXPilotKey}
+			run.failed.Store(tc.failed)
+			cmd := exec.Command("true")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Run(); err != nil {
+				t.Fatal(err)
+			}
+			d.restoreAfterShima(run, cmd, "")
+			if got := d.dispatch("bar runtime"); !strings.Contains(got, tc.want) {
+				t.Fatalf("expected %q diagnostic, got %q", tc.want, got)
+			}
+			if key, _ := d.desktopSelection(); key != styleXPilotKey {
+				t.Fatalf("failed pilot changed selection to %q", key)
+			}
+		})
+	}
+}
+
+func TestMissingStyleXPilotLauncherRequiresExplicitEmbeddedRecovery(t *testing.T) {
+	d := shimaTestDaemon(t, "iris")
+	d.wmc = wm.OpenNamed(wm.ProviderHyprland)
+	shimaTestLauncher(t)
+	t.Setenv("RYOKU_SHIMA_UPSTREAM", "1")
+	d.shimaBlocked = true
+	if err := d.settings.patch("styleXRuntime", json.RawMessage(`"pilot"`)); err != nil {
+		t.Fatal(err)
+	}
+	cmd, run, err := d.desktopCommand(styleXPilotKey, filepath.Join(t.TempDir(), "missing-launch"))
+	if cmd != nil || err == nil || !strings.Contains(err.Error(), "missing-launch") {
+		t.Fatalf("missing launcher: cmd = %v, err = %v", cmd, err)
+	}
+	d.fallbackDesktop(run, err.Error())
+	if key, _ := d.desktopSelection(); key != styleXPilotKey {
+		t.Fatalf("missing pilot selected %q", key)
+	}
+	if got := d.dispatch("bar runtime embedded"); got != "ok" {
+		t.Fatal(got)
+	}
+	if key, path := d.desktopSelection(); key != "native" || path != "" {
+		t.Fatalf("deliberate recovery selected %q, %q instead of embedded", key, path)
+	}
+	if got := d.dispatch("bar runtime"); got != "embedded" {
+		t.Fatal(got)
+	}
+}
+
 func TestShimaCommandHasPrivateReadinessAndManagedEnvironment(t *testing.T) {
 	d := shimaTestDaemon(t, "iris")
 	shimaTestLauncher(t)
 	t.Setenv("RYOKU_SHIMA_UPSTREAM", "1")
-	cmd, run, err := d.desktopCommand()
+	key, launcher := d.desktopSelection()
+	cmd, run, err := d.desktopCommand(key, launcher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,5 +354,134 @@ func TestShimaUpstreamRemainsOptIn(t *testing.T) {
 	t.Setenv("NIRI_SOCKET", "")
 	if key, launcher := d.desktopSelection(); key != "native" || launcher != "" {
 		t.Fatalf("non-Niri environment must retain legacy Shima: %q %q", key, launcher)
+	}
+}
+
+func TestStyleXStrayRootIdentity(t *testing.T) {
+	const preview = "/preview/upstream"
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{"managed pilot", []string{"qs", "-p", styleXPilotRoot}, styleXPilotRoot},
+		{"legacy detached alias", []string{"/run/user/1000/inir/bin/inir-shell", "-n", "-d", "-p", styleXPilotRoot}, styleXPilotRoot},
+		{"isolated preview", []string{"quickshell", "--path", preview + "/shell.qml"}, preview},
+		{"other root", []string{"qs", "-p", styleXPilotRoot + "-other"}, ""},
+		{"helper", []string{"qs", "-p", styleXPilotRoot + "/ryoshot/shell.qml"}, ""},
+		{"IPC subcommand", []string{"qs", "-p", styleXPilotRoot, "ipc", "call", "iris", "status"}, ""},
+		{"IPC global selector", []string{"qs", "ipc", "-p", styleXPilotRoot}, ""},
+		{"incomplete global option", []string{"qs", "--manifest", "-p", styleXPilotRoot}, ""},
+		{"valued global option", []string{"qs", "--log-rules", "qt.*=false", "-p", styleXPilotRoot}, styleXPilotRoot},
+		{"native scene", []string{"qs", "-c", "shell"}, ""},
+		{"unrelated executable", []string{"qml6", "-p", styleXPilotRoot}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := styleXRoot(tc.argv, preview); got != tc.want {
+				t.Fatalf("root = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStyleXStrayEnvironmentUsesSessionAndOldMarker(t *testing.T) {
+	const runtime, display, signature = "/run/user/1000", "wayland-1", "host-instance"
+	const sessionKey = "COMPOSITOR_SESSION_HANDLE"
+	const home, config = "/home/test", "/home/test/.config"
+	const marker = "RYOKU_SHIMA_READY_FILE=" + runtime + "/ryoku-shima-ready-2758367173"
+	env := strings.Join([]string{"RYOKU_SHIMA_MANAGED=1", marker, "XDG_RUNTIME_DIR=" + runtime,
+		"WAYLAND_DISPLAY=" + display, sessionKey + "=" + signature}, "\x00")
+	if !managedStyleXEnv(env, runtime, display, sessionKey, signature) {
+		t.Fatal("legacy detached process with a stale marker was not recognized")
+	}
+	if !sameSessionEnv(env+"\x00HOME="+home, home, config) ||
+		sameSessionEnv(env, home, config) ||
+		sameSessionEnv(env+"\x00HOME="+home+"\x00XDG_CONFIG_HOME=/unrelated", home, config) {
+		t.Fatal("managed candidate must match HOME and the effective config directory")
+	}
+	for _, tc := range []struct{ from, to string }{
+		{"RYOKU_SHIMA_MANAGED=1", "RYOKU_SHIMA_MANAGED=0"},
+		{marker, "HOME=/home/test"},
+		{marker, "RYOKU_SHIMA_READY_FILE=/tmp/ryoku-shima-ready-1234"},
+		{marker, "RYOKU_SHIMA_READY_FILE=" + runtime + "/ryoku-shima-ready-not-a-token"},
+		{"XDG_RUNTIME_DIR=" + runtime, "XDG_RUNTIME_DIR=/run/p"},
+		{"WAYLAND_DISPLAY=" + display, "WAYLAND_DISPLAY=wayland-2"},
+		{sessionKey + "=" + signature, sessionKey + "=other-instance"},
+	} {
+		if managedStyleXEnv(strings.Replace(env, tc.from, tc.to, 1), runtime, display, sessionKey, signature) {
+			t.Errorf("accepted %q instead of %q", tc.to, tc.from)
+		}
+	}
+}
+
+func TestStyleXStrayExecutableIdentity(t *testing.T) {
+	trusted := syscall.Stat_t{Uid: 0, Mode: syscall.S_IFREG | 0755}
+	for _, tc := range []struct {
+		path string
+		stat syscall.Stat_t
+		want bool
+	}{
+		{"/usr/bin/quickshell", trusted, true},
+		{"/usr/bin/quickshell (deleted)", trusted, true},
+		{"/usr/bin/qs (deleted)", trusted, true},
+		{"/usr/bin/quickshell.backup", trusted, false},
+		{"/tmp/quickshell (deleted)", trusted, false},
+		{"/usr/bin/quickshell (deleted)", syscall.Stat_t{Uid: 1000, Mode: trusted.Mode}, false},
+		{"/usr/bin/quickshell (deleted)", syscall.Stat_t{Mode: trusted.Mode | 0020}, false},
+		{"/usr/bin/quickshell", syscall.Stat_t{Mode: syscall.S_IFDIR | 0755}, false},
+	} {
+		if got := trustedStyleXExecutable(tc.path, &tc.stat); got != tc.want {
+			t.Errorf("%q, uid %d, mode %#o: got %v; want %v", tc.path, tc.stat.Uid, tc.stat.Mode, got, tc.want)
+		}
+	}
+}
+
+func TestStyleXStrayStopEscalatesOnRootOnly(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `trap '' TERM; sleep 60 & printf '%s\n' "$!"; wait`)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	childFD, err := unix.PidfdOpen(child, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(childFD)
+	defer unix.PidfdSendSignal(childFD, unix.SIGKILL, nil, 0)
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := stopStyleXStray(fd, cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	childPoll := [1]unix.PollFd{{Fd: int32(childFD), Events: unix.POLLIN}}
+	if n, err := unix.Poll(childPoll[:], 0); err != nil || n != 0 {
+		t.Fatalf("orphan's descendant was not left running: events=%d error=%v", n, err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("TERM-ignoring orphan exited without a signal")
+	}
+	status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || status.Signal() != syscall.SIGKILL {
+		t.Fatalf("orphan was not killed after ignoring SIGTERM: %v", cmd.ProcessState)
 	}
 }

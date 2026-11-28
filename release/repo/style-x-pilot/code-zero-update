@@ -13,15 +13,27 @@ import tempfile
 
 
 ORIGIN = "https://github.com/raellv7a-pixel/Code-Zero/releases"
+RELEASES_API = "https://api.github.com/repos/raellv7a-pixel/Code-Zero/releases"
 PACKAGE = "ryoku-style-x-pilot"
+SHELL = "ryoku-shell"
+BRIDGE_VERSION = "2.33.87-12"
+BRIDGE_TAG = f"style-x-{BRIDGE_VERSION}"
+MIGRATION_VERSION = "2.33.87-13"
+MIGRATION_TAG = f"style-x-{MIGRATION_VERSION}"
+MIGRATION_SHELL = "1:1.1.1.r6235.g3f4f6ee.czlab-6"
 APPS = {"ryoku-rashin": "X-IA", "ryotunes": "X-Music"}
 COMPONENTS = {"ryoku-hub": "Ryoku Hub", "ryoku-desktop-hyprland": "Hyprland"}
 APP_VERSION = re.compile(r"1:[0-9]+(?:\.[0-9]+)+(?:\.[A-Za-z0-9]+)*-[0-9]+\Z")
-PACKAGE_NAMES = {PACKAGE, *APPS, *COMPONENTS}
+PACKAGE_NAMES = {PACKAGE, SHELL, *APPS, *COMPONENTS}
 KEYRING = "/usr/share/code-zero/release.gpg"
 SIGNER = "E8837C21F19B66BCBE2101CB4953581BDC44A140"
 ARCHES = {"x86_64", "aarch64"}
 MAX_PACKAGE = 128 * 1024 * 1024
+MAX_MANIFEST = 64 * 1024
+MAX_SIGNATURE = 16 * 1024
+RELEASES_PER_PAGE = 100
+MAX_RELEASE_PAGES = 5
+MAX_RELEASE_PAGE = 8 * 1024 * 1024
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+-[0-9]+\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -51,6 +63,16 @@ def fetch(url, path, limit):
         raise UpdateError("O arquivo publicado excede o limite do canal.")
 
 
+def download_manifest(directory, tag=None):
+    signed = directory / (f"{tag}.asc" if tag else "code-zero.asc")
+    endpoint = f"download/{tag}" if tag else "latest/download"
+    try:
+        fetch(f"{ORIGIN}/{endpoint}/code-zero.asc", signed, MAX_MANIFEST)
+    except UpdateError as exc:
+        raise UpdateError(f"Não foi possível baixar o manifesto ({tag or 'canal Style-X'}): {exc}") from exc
+    return signed
+
+
 def verify(directory, signature, *, output=None, package=None):
     args = ["/usr/bin/gpgv", "--homedir", str(directory), "--keyring", KEYRING, "--status-fd", "1"]
     if output is not None:
@@ -69,7 +91,7 @@ def matches(pattern, value):
 
 
 def read_release(directory, signed_path):
-    body = directory / "release.json"
+    body = signed_path.with_suffix(".json")
     verify(directory, signed_path, output=body)
     manifest = json.loads(body.read_bytes())
     if not isinstance(manifest, dict) or type(manifest.get("schema")) is not int \
@@ -82,12 +104,31 @@ def read_release(directory, signed_path):
             or not notes.strip() or len(notes.encode()) > 12000 \
             or not isinstance(assets, dict) or not assets or assets.keys() - ARCHES:
         raise UpdateError("Dados da release inválidos.")
+    if tag == BRIDGE_TAG and (manifest.get("next") != MIGRATION_TAG
+                              or any(field in manifest for field in ("companion", "apps", "components"))):
+        raise UpdateError("Manifesto da ponte Style-X inválido.")
     for arch, asset in assets.items():
         if not isinstance(asset, dict) \
                 or asset.get("name") != f"{PACKAGE}-{version}-{arch}.pkg.tar.zst" \
                 or not matches(DIGEST, asset.get("sha256")) \
                 or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
             raise UpdateError("Pacote da release inválido.")
+    companion = manifest.get("companion", {})
+    if not isinstance(companion, dict) or companion.keys() - assets.keys():
+        raise UpdateError("Lista de pacotes do supervisor inválida.")
+    for arch, asset in companion.items():
+        version = asset.get("version") if isinstance(asset, dict) else None
+        if not matches(APP_VERSION, version) \
+                or asset.get("name") != f"{SHELL}-{version.split(':', 1)[1]}-{arch}.pkg.tar.zst" \
+                or not matches(DIGEST, asset.get("sha256")) \
+                or type(asset.get("size")) is not int or not 0 < asset["size"] <= MAX_PACKAGE:
+            raise UpdateError("Pacote do supervisor inválido.")
+    if tag == MIGRATION_TAG and (companion.keys() != assets.keys()
+                                  or any(asset["version"] != MIGRATION_SHELL for asset in companion.values())):
+        raise UpdateError("A migração Style-X exige o pacote correspondente do supervisor.")
+    if newer(manifest["version"], MIGRATION_VERSION) and (companion.keys() != assets.keys()
+            or any(newer(MIGRATION_SHELL, asset["version"]) for asset in companion.values())):
+        raise UpdateError("A release Style-X não inclui um supervisor compatível com a migração.")
     for field, allowed in (("apps", APPS), ("components", COMPONENTS)):
         packages = manifest.get(field, {})
         if not isinstance(packages, dict) or packages.keys() - assets.keys():
@@ -105,6 +146,92 @@ def read_release(directory, signed_path):
     return manifest
 
 
+def read_tagged_release(directory, tag):
+    signed = download_manifest(directory, tag)
+    release = read_release(directory, signed)
+    if release["tag"] != tag:
+        raise UpdateError(f"O manifesto publicado não corresponde à tag {tag}.")
+    return signed, release
+
+
+def live_releases(directory):
+    """Treat GitHub as a bounded discovery hint, not as a source of trusted contents."""
+    releases = {}
+    path = directory / "releases.json"
+    for page in range(1, MAX_RELEASE_PAGES + 1):
+        fetch(f"{RELEASES_API}?per_page={RELEASES_PER_PAGE}&page={page}", path, MAX_RELEASE_PAGE)
+        rows = json.loads(path.read_bytes())
+        if not isinstance(rows, list) or len(rows) > RELEASES_PER_PAGE:
+            raise UpdateError("Lista de releases Style-X inválida.")
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("tag_name"), str) \
+                    or type(row.get("draft")) is not bool:
+                raise UpdateError("Lista de releases Style-X inválida.")
+            tag = row["tag_name"]
+            if row["draft"] or not tag.startswith("style-x-") or not matches(VERSION, tag.removeprefix("style-x-")):
+                continue
+            if tag in releases:
+                raise UpdateError(f"Tag duplicada na lista de releases Style-X: {tag}.")
+            releases[tag] = row
+        if len(rows) < RELEASES_PER_PAGE:
+            return releases
+    raise UpdateError("A lista de releases ultrapassa o limite de consulta do Style-X.")
+
+
+def live_candidate(releases, floor):
+    tag = None
+    version = floor
+    ambiguous = False
+    for candidate in releases:
+        candidate_version = candidate.removeprefix("style-x-")
+        order = version_cmp(candidate_version, version)
+        if order > 0:
+            tag, version, ambiguous = candidate, candidate_version, False
+        elif order == 0:
+            if candidate_version != version:
+                ambiguous = True
+            elif tag is None:
+                tag = candidate
+    if ambiguous:
+        raise UpdateError(f"Versões Style-X equivalentes com tags diferentes: {version}.")
+    if tag is None:
+        raise UpdateError(f"Nenhuma release pública Style-X corresponde à versão {floor} ou superior.")
+    return tag
+
+
+def read_live_release(directory, tag, row):
+    if row.get("prerelease") is not True:
+        raise UpdateError(f"A release {tag} não está publicada como pré-release Style-X.")
+    signed, release = read_tagged_release(directory, tag)
+    rows = row.get("assets")
+    if not isinstance(rows, list):
+        raise UpdateError(f"Lista de arquivos inválida na release {tag}.")
+    remote = {}
+    for asset in rows:
+        if not isinstance(asset, dict) or not isinstance(asset.get("name"), str) or asset["name"] in remote:
+            raise UpdateError(f"Lista de arquivos inválida na release {tag}.")
+        remote[asset["name"]] = asset
+
+    def require_asset(name, limit, size=None, digest=None):
+        asset = remote.get(name, {})
+        published_size = asset.get("size")
+        published_digest = asset.get("digest")
+        if asset.get("state") != "uploaded" or type(published_size) is not int \
+                or not 0 < published_size <= limit or (size is not None and published_size != size) \
+                or (digest is not None and published_digest is not None and published_digest != f"sha256:{digest}"):
+            raise UpdateError(f"Arquivo ausente, incompleto ou divergente na release {tag}: {name}.")
+
+    require_asset("code-zero.asc", MAX_MANIFEST, signed.stat().st_size, sha256(signed))
+    packages = list(release["assets"].values()) + list(release.get("companion", {}).values())
+    for field in ("apps", "components"):
+        for entries in release.get(field, {}).values():
+            packages.extend(entries.values())
+    for asset in packages:
+        require_asset(asset["name"], MAX_PACKAGE, asset["size"], asset["sha256"])
+        require_asset(f'{asset["name"]}.sig', MAX_SIGNATURE)
+    return signed, release
+
+
 def sha256(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -115,8 +242,12 @@ def installed_versions():
     return {key: versions[key] for key in PACKAGE_NAMES & versions.keys()}
 
 
+def version_cmp(version, installed):
+    return int(run("/usr/bin/vercmp", version, installed))
+
+
 def newer(version, installed):
-    return int(run("/usr/bin/vercmp", version, installed)) > 0
+    return version_cmp(version, installed) > 0
 
 
 def pending_packages(release, arch, installed):
@@ -125,11 +256,18 @@ def pending_packages(release, arch, installed):
     current = installed.get(PACKAGE)
     if not current:
         raise UpdateError("O pacote Style-X não está instalado.")
+    if release["tag"] == MIGRATION_TAG and newer(BRIDGE_VERSION, current):
+        raise UpdateError(f"Instale primeiro a ponte Style-X {BRIDGE_VERSION}.")
+    if newer(version, MIGRATION_VERSION) and newer(MIGRATION_VERSION, current):
+        raise UpdateError(f"Instale primeiro a migração Style-X {MIGRATION_VERSION}.")
     if base is None or newer(current, version):
         return {}
     pending = {}
     if newer(version, current):
         pending[PACKAGE] = dict(base, version=version)
+        companion = release.get("companion", {}).get(arch)
+        if companion is not None and (SHELL not in installed or newer(companion["version"], installed[SHELL])):
+            pending[SHELL] = companion
     for field in ("apps", "components"):
         for package, asset in release.get(field, {}).get(arch, {}).items():
             if package in installed and newer(asset["version"], installed[package]):
@@ -139,30 +277,41 @@ def pending_packages(release, arch, installed):
 
 def check(directory):
     installed = installed_versions()
-    signed = directory / "code-zero.asc"
-    fetch(f"{ORIGIN}/latest/download/{signed.name}", signed, 64 * 1024)
-    release = read_release(directory, signed)
+    current = installed.get(PACKAGE)
+    if not current:
+        raise UpdateError("O pacote Style-X não está instalado.")
+    if newer(MIGRATION_VERSION, current):
+        signed = download_manifest(directory)
+        release = read_release(directory, signed)
+        if not newer(BRIDGE_VERSION, current):
+            if release["tag"] != BRIDGE_TAG:
+                raise UpdateError(f"A ponte Style-X {BRIDGE_TAG} não está em /latest.")
+            signed, release = read_tagged_release(directory, release["next"])
+        elif newer(release["version"], BRIDGE_VERSION) or newer(current, release["version"]):
+            raise UpdateError("A versão em /latest não corresponde ao canal Style-X legado.")
+    else:
+        releases = live_releases(directory)
+        tag = live_candidate(releases, current)
+        signed, release = read_live_release(directory, tag, releases[tag])
     version = release["version"]
     arch = os.uname().machine
     pending = pending_packages(release, arch, installed)
-    state = "available" if pending else "current"
-    if newer(version, installed[PACKAGE]) and arch not in release["assets"]:
-        state = "unsupported"
+    state = "unsupported" if arch not in release["assets"] else "available" if pending else "current"
     print(json.dumps({"state": state, "installed": installed[PACKAGE], "version": version,
                       "tag": release["tag"], "notes": release["notes"], "digest": sha256(signed),
                       "pilotPending": PACKAGE in pending, "apps": [APPS[p] for p in pending if p in APPS],
+                      "shellDaemonPending": SHELL in pending,
                       "components": [COMPONENTS[p] for p in pending if p in COMPONENTS]}))
 
 
 def install(directory, tag, digest):
-    signed = directory / "code-zero.asc"
+    signed = download_manifest(directory, tag)
     base = f"{ORIGIN}/download/{tag}"
-    fetch(f"{base}/{signed.name}", signed, 64 * 1024)
     if sha256(signed) != digest:
         raise UpdateError("A release mudou após a consulta. Verifique as atualizações novamente.")
     release = read_release(directory, signed)
     if release["tag"] != tag:
-        raise UpdateError("A versão publicada não corresponde à selecionada.")
+        raise UpdateError(f"O manifesto publicado não corresponde à tag {tag}.")
     arch = os.uname().machine
     if arch not in release["assets"]:
         raise UpdateError("A release não oferece pacote para esta arquitetura.")
@@ -181,7 +330,7 @@ def install(directory, tag, digest):
             package = directory / asset["name"]
             signature = package.with_name(f"{package.name}.sig")
             fetch(f"{base}/{package.name}", package, asset["size"])
-            fetch(f"{base}/{signature.name}", signature, 16 * 1024)
+            fetch(f"{base}/{signature.name}", signature, MAX_SIGNATURE)
             if package.stat().st_size != asset["size"] or sha256(package) != asset["sha256"]:
                 raise UpdateError(f"{name}: o pacote baixado não corresponde ao manifesto assinado.")
             verify(directory, signature, package=package)

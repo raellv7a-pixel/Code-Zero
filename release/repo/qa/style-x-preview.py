@@ -196,6 +196,10 @@ def sandbox(run, *, signature=None, host_wayland=None):
             "--bind", run / "scratch", "/preview",
             "--ro-bind", REPO / "ryoku", "/checkout/ryoku", "--ro-bind", BUILD, "/build",
             "--chdir", "/home/preview"]
+    installed = run / "scratch/installed"
+    if installed.is_symlink():
+        argv += ["--ro-bind", installed / "opt/ryoku", "/opt/ryoku",
+                 "--ro-bind", installed / "usr/bin", "/installed/bin"]
     if (run / "lab").is_file():
         argv += ["--ro-bind", REPO / "system/hardware/audio", "/checkout/system/hardware/audio"]
     if (run / "scratch/pilot/launch").is_file():
@@ -204,6 +208,8 @@ def sandbox(run, *, signature=None, host_wayland=None):
     for node in sorted(Path("/dev/dri").glob("renderD*")):
         argv += ["--dev-bind", node, node]
     path = "/home/preview/.local/bin:/build/bin:/usr/bin" if (run / "lab").is_file() else "/build/bin:/usr/bin"
+    if installed.is_symlink():
+        path = "/installed/bin:" + path
     env = {
         "PATH": path, "LANG": "C.UTF-8", "HOME": "/home/preview",
         "XDG_CONFIG_HOME": "/home/preview/.config", "XDG_DATA_HOME": "/home/preview/.local/share",
@@ -224,7 +230,7 @@ def sandbox(run, *, signature=None, host_wayland=None):
     if signature and (run / "scratch/upstream/shell.qml").is_file():
         env.update(RYOKU_IRIS_DEV_ROOT="/preview/upstream",
                    RYOKU_IRIS_DEV_LAUNCHER="/checkout/ryoku/wm/hyprland/style-x-launch.py")
-    if signature and ((run / "scratch/upstream").is_dir() or (run / "scratch/pilot").is_dir()):
+    if signature and any((run / "scratch" / root).is_dir() for root in ("upstream", "pilot", "installed")):
         env["QML_IMPORT_PATH"] += ":/checkout/ryoku/shell/quickshell"
     if signature:
         env["HYPRLAND_INSTANCE_SIGNATURE"] = signature
@@ -518,7 +524,7 @@ def unpack_artifact(artifact, scratch, *, pilot=False):
         payload.rename(scratch / ("pilot" if pilot else "upstream"))
 
 
-def run_preview(compositor_only, upstream, language, resume, artifact, pilot, lab, *, dual_output):
+def run_preview(compositor_only, upstream, language, resume, artifact, pilot, installed, lab, *, dual_output):
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     wayland = runtime / os.environ.get("WAYLAND_DISPLAY", "")
     host_sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
@@ -549,6 +555,14 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
         (run / "scratch").mkdir(mode=0o700)
         if lab:
             (run / "lab").touch()
+        if installed:
+            root = installed.resolve(strict=True)
+            if (not root.is_relative_to(REPO / "local") or
+                not all((root / relative).is_file() for relative in (
+                    "opt/ryoku/style-x/launch", "usr/bin/ryoku-shell", "usr/bin/code-zero-update",
+                    "var/log/pacman.log"))):
+                raise PreviewError("--installed-root requires a Pacman fixture below the checkout's local/")
+            (run / "scratch/installed").symlink_to(root, target_is_directory=True)
         for folder in (".config/hypr", ".config/ryoku", ".local/share", ".local/state", ".cache"):
             (run / "home" / folder).mkdir(parents=True)
         if upstream:
@@ -558,6 +572,8 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
         save_json(run / "meta.json", meta)
         hypr = run / "home/.config/hypr"
         settings = {"barStyle": "iris"}
+        if installed:
+            settings["styleXRuntime"] = "pilot"
         if language:
             settings["language"] = language
         if previous:
@@ -600,7 +616,7 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
                         build_checkout(log, upstream)
                         if artifact or pilot:
                             unpack_artifact(artifact or pilot, run / "scratch", pilot=pilot is not None)
-                        elif upstream:
+                        elif upstream and not installed:
                             assemble_upstream(run / "scratch/upstream", log)
                         subprocess.run(["bash", REPO / "ryoku/i18n/tools/install.sh", run / "home/.local/share"],
                                        env=SYSTEM_ENV, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -658,13 +674,13 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
             if not compositor_only:
                 daemon = launch_logged(sandbox(run, signature=signature) + ["--", "ryoku-shell", "daemon"], run / "shell.log")
                 layers = await_value("iRiS chassis did not map (see shell.log and home/.local/state/ryoku/surfaces/shell.log)",
-                                     lambda: shell_ready(run, signature, upstream and not pilot), 18)
+                                     lambda: shell_ready(run, signature, upstream and not (pilot or installed)), 18)
             monitor, win = check_placement(meta, pid)
             outputs = nested_outputs(run, signature, dual_output=dual_output)
             output = outputs[0]
             report = {
                 "checkout": str(REPO), "irisVersion": "2.33.87" if upstream and (
-                    not pilot or shellctl(run, signature, "bar", "runtime") == "pilot") else
+                    not (pilot or installed) or shellctl(run, signature, "bar", "runtime") == "pilot") else
                 (REPO / "ryoku/shell/quickshell/inir/VERSION").read_text().strip(),
                 "run": str(run), "placement": placement, "hostOutput": HOST_OUTPUT,
                 "hostRefreshHz": monitor["refreshRate"], "hostWindow": win["address"], "compositorPid": pid,
@@ -679,16 +695,21 @@ def run_preview(compositor_only, upstream, language, resume, artifact, pilot, la
                 "scratch": str(run / "scratch"), "capture": "only by explicit capture command",
                 "resumedFrom": resume, "artifact": str(artifact.resolve()) if artifact else None,
                 "pilotPackage": str(pilot.resolve()) if pilot else None,
+                "installedRoot": str(installed.resolve()) if installed else None,
                 "desktopLab": lab,
             }
             save_json(run / "report.json", report)
             print(json.dumps(report, indent=2), flush=True)
             with os.fdopen(os.pidfd_open(pid), "rb") as child:
-                while (daemon is None or daemon.poll() is None) and not pid_exited(child.fileno(), 750):
+                while not pid_exited(child.fileno(), 750):
                     check_placement(meta, pid)
                     nested_outputs(run, signature, dual_output=dual_output)
-            if daemon and daemon.poll() is not None:
-                raise PreviewError("preview shell exited (see shell.log)")
+                    if daemon and daemon.poll() is not None:
+                        if not installed or not (run / "scratch/restart-installed").is_file():
+                            raise PreviewError("preview shell exited (see shell.log)")
+                        (run / "scratch/restart-installed").unlink()
+                        daemon = launch_logged(sandbox(run, signature=signature) + ["--", "ryoku-shell", "daemon"],
+                                               run / "shell.log")
         finally:
             for process in reversed(lab_processes):
                 end_process(process)
@@ -763,6 +784,7 @@ def main():
     runtime.add_argument("--upstream", action="store_true", help="assemble and run the upstream Style-X port in place of the embedded shell, inside the sandbox only")
     runtime.add_argument("--artifact", type=Path, help="run a local test archive produced by pack instead of assembling")
     runtime.add_argument("--pilot", type=Path, help="mount the optional Arch package inside the lab; use ctl bar runtime pilot to activate")
+    runtime.add_argument("--installed-root", type=Path, help="mount Pacman fixture paths and supervise its installed binary in the Lab")
     launch.add_argument("--desktop-lab", action="store_true", help="load desktop compositor modules and run private audio and portal services")
     launch.add_argument("--dual-output", action="store_true", help="add a headless display to the isolated nested session")
     seed = launch.add_mutually_exclusive_group()
@@ -772,6 +794,7 @@ def main():
     pack.add_argument("destination", type=Path)
     commands.add_parser("report", help="print the last startup report and log directory")
     commands.add_parser("stop", help="stop the current preview controller")
+    commands.add_parser("restart-installed", help="restart only the daemon in an --installed-root lab")
     shot = commands.add_parser("capture", help="explicitly capture only nested WAYLAND-1 to the run directory")
     shot.add_argument("name", nargs="?", help="plain PNG filename")
     ctl = commands.add_parser("ctl", help="send a command to the isolated checkout shell daemon")
@@ -781,12 +804,12 @@ def main():
     opts = parser.parse_args()
     os.umask(0o077)
     if opts.mode == "run":
-        upstream = opts.upstream or opts.artifact is not None or opts.pilot is not None
+        upstream = opts.upstream or any((opts.artifact, opts.pilot, opts.installed_root))
         if opts.desktop_lab and not upstream:
-            parser.error("--desktop-lab requires --upstream, --artifact or --pilot")
+            parser.error("--desktop-lab requires --upstream, --artifact, --pilot or --installed-root")
         signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
-        run_preview(opts.compositor_only, upstream, opts.language, opts.resume,
-                    opts.artifact, opts.pilot, opts.desktop_lab or opts.pilot is not None,
+        run_preview(opts.compositor_only, upstream, opts.language, opts.resume, opts.artifact, opts.pilot,
+                    opts.installed_root, opts.desktop_lab or bool(opts.pilot or opts.installed_root),
                     dual_output=opts.dual_output)
         return 0
     if opts.mode == "pack":
@@ -803,6 +826,18 @@ def main():
         print(json.dumps(report, indent=2))
     elif opts.mode == "capture":
         capture(run, report, opts.name)
+    elif opts.mode == "restart-installed":
+        if not report.get("installedRoot"):
+            raise PreviewError("restart-installed requires an --installed-root lab")
+        check_placement(load_json(run / "meta.json"), report["compositorPid"])
+        request = run / "scratch/restart-installed"
+        with request.open("x"):
+            pass
+        try:
+            shellctl(run, report["nestedSignature"], "quit")
+        except BaseException:
+            request.unlink(missing_ok=True)
+            raise
     elif opts.mode == "exec":
         if not opts.args:
             execute.error("a command is required")

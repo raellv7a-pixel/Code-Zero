@@ -1,0 +1,10 @@
+Atualização preparatória do Style-X
+
+Esta etapa mantém a interface e o supervisor da versão anterior. Atualiza apenas o mecanismo de atualização e a tela que o acompanha. A migração da sessão vem na 2.33.87-13, em uma segunda instalação assinada.
+
+1. No Prism, abra Configurações → Atualizações, verifique e instale a 2.33.87-12.
+2. Quando não houver gravação em andamento, clique em Reiniciar shell. Reabra o Prism e verifique de novo: agora a atualização deve oferecer a 2.33.87-13. Leia as notas antes de autorizar.
+
+Se o Prism não voltar ou não liberar uma nova consulta, a etapa seguinte pode ser feita pelo terminal. Execute code-zero-update check e confira state “available”, installed “2.33.87-12”, tag “style-x-2.33.87-13” e as notas. Só então execute pkexec /usr/bin/code-zero-update install TAG SHA256, substituindo TAG e SHA256 pelos valores exatos dos campos tag e digest dessa consulta. Aguarde a confirmação da instalação. Sem gravação em andamento, execute systemctl --user --no-block restart ryoku-shell.service como seu usuário. Não reinicie o compositor nem encerre processos manualmente.
+
+Code-Zero x86_64: esta ponte preserva o requisito de supervisor da Style-X 2.33.87-11. Se sua base for anterior à 2.33.87-8 e não tiver esse supervisor, consulte primeiro as instruções da 2.33.87-8 e instale a base assinada. Não ignore dependências ou assinaturas do Pacman.

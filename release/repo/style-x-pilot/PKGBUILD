@@ -1,12 +1,26 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=11
+pkgrel=13
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
 license=('GPL-3.0-or-later' 'LGPL-3.0-only' 'OFL-1.1')
-depends=('ryoku-shell>=1:1.1.1.r6235.g3f4f6ee.czlab-5' 'ryoku-shell-recording-profile=1' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
+_shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-6
+_bridge_revision=
+case ${RYOKU_STYLE_X_BRIDGE:-0} in
+    0) _input_pins=$(< "$startdir/../style-x-inputs.tsv") ;;
+    1)
+        pkgrel=12
+        _shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-5
+        # Exact assembler and payload of the signed 2.33.87-11 release.
+        _bridge_revision=e1ec18908fb89d671dc85b802008a12360e530a8
+        _input_pins=$(GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$startdir" \
+            show "$_bridge_revision:release/repo/style-x-inputs.tsv") || return 1
+        ;;
+    *) printf 'RYOKU_STYLE_X_BRIDGE must be 0 or 1.\n' >&2; return 1 ;;
+esac
+depends=("ryoku-shell>=$_shell_min" 'ryoku-shell-recording-profile=1' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
 makedepends=('git' 'jq' 'patch' 'rsync' 'unzip')
 options=('!strip')
 source=()
@@ -27,15 +41,33 @@ while read -r platform digest filename url; do
         *) continue ;;
     esac
     noextract+=("$filename")
-done < "$startdir/../style-x-inputs.tsv"
+done <<< "$_input_pins"
 
-build() {
-    local checkout
-    checkout=$(realpath "$startdir/../../..")
-    "$startdir/../assemble-style-x.sh" "$srcdir/style-x" \
+build() (
+    set -o pipefail
+    local checkout source_root
+    checkout=$(realpath "$startdir/../../..") || return 1
+    source_root=$checkout
+    if [[ -n $_bridge_revision ]]; then
+        source_root=$srcdir/style-x-bridge-source
+        mkdir -- "$source_root" || return 1
+        GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ATTR_NOSYSTEM=1 git -C "$checkout" \
+            -c core.attributesFile=/dev/null -c tar.umask=0022 archive --format=tar "$_bridge_revision" -- \
+            NOTICE release/repo/{assemble-style-x.sh,style-x-inputs.tsv} \
+            ryoku/hub/quickshell ryoku/ui/AppPicker.qml ryoku/wm/hyprland/style-x-launch.py \
+            ryoku/shell/quickshell/{inir,ryoshot,shell/modules/wallpaper} \
+            ryoku/shell/quickshell/shell/services/{Clipboard.qml,Recorder.qml,Polkit.qml,SessionActions.qml,lib/screens.js} |
+            tar -x --no-same-owner -C "$source_root" || return 1
+    fi
+    "$source_root/release/repo/assemble-style-x.sh" "$srcdir/style-x" \
         "${RYOKU_STYLE_X_INIR:-$checkout/../iNiR}" \
-        "${RYOKU_STYLE_X_INIR_HUB:-$checkout/local/inir-hub}" "$srcdir"
-}
+        "${RYOKU_STYLE_X_INIR_HUB:-$checkout/local/inir-hub}" "$srcdir" || return 1
+    if [[ -n $_bridge_revision ]]; then
+        # Only the signed-update UI changes; the old daemon still owns the runtime lifecycle.
+        install -m644 "$checkout/ryoku/shell/quickshell/inir/port/IrisCodeZeroUpdates.qml" \
+            "$srcdir/style-x/ryokuPort/IrisCodeZeroUpdates.qml"
+    fi
+)
 
 package() {
     local unreadable

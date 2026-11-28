@@ -1,0 +1,12 @@
+Style-X: troca de runtime e reinício da sessão da shell
+
+• O supervisor e a Style-X são atualizados juntos. As trocas de runtime e as recargas usam o novo ciclo de vida do supervisor.
+• A atualização não reinicia o Hyprland. Suas preferências e sessões de aplicativos não são redefinidas.
+
+Como instalar no Code-Zero x86_64
+
+1. Instale antes a ponte 2.33.87-12. Sem gravação em andamento, clique em Reiniciar shell e depois volte a Configurações → Atualizações no Prism.
+2. Verifique novamente, leia estas notas e autorize a instalação da 2.33.87-13. O supervisor correspondente entra na mesma transação assinada. Se a consulta ou instalação falhar, não remova pacotes nem desative a verificação de assinaturas.
+3. Quando não houver gravação em andamento, clique em Reiniciar shell. Se você ainda estiver usando a tela antiga ou ela não tiver voltado, execute systemctl --user --no-block restart ryoku-shell.service como seu usuário depois que a instalação tiver sido confirmada.
+
+No GitHub, a página Latest continua mostrando a 2.33.87-12 para manter instalações antigas compatíveis. A ponte consulta o manifesto assinado da tag style-x-2.33.87-13, publicada separadamente. Não baixe um pacote avulso para substituir essa transação.
