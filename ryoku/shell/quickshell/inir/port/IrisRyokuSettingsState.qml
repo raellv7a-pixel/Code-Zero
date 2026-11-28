@@ -25,7 +25,7 @@ Singleton {
         environment: ["session", "Environment"],
         gpu: ["power"],
         wifi: ["connections", "Wi-Fi"],
-        hotspot: ["connections", "Wi-Fi"],
+        hotspot: ["connections", "Hotspot"],
         bluetooth: ["connections", "Bluetooth"],
         ethernet: ["connections", "Ethernet"],
         vpn: ["connections", "VPN"],

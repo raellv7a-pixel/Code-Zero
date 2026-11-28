@@ -1,0 +1,17 @@
+[Unit]
+Description=Start the opted-in Ryoku Wi-Fi hotspot
+Requires=NetworkManager.service
+After=NetworkManager.service
+PartOf=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ryoku-shell hotspot-boot
+TimeoutStartSec=50
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=NetworkManager.service

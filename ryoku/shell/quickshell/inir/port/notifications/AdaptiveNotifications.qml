@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.modules.common
 import qs.services
+import qs.ryokuPort
 import qs.modules.iris.components
 import qs.modules.iris.frame
 import qs.modules.iris.style
@@ -81,6 +82,17 @@ Item {
 
     property int currentId: -1
     property var card: null
+    readonly property bool privateCard: !!root.card && IrisStreamer.privateKey(root.card.streamerKey)
+    onPrivateCardChanged: if (privateCard) {
+        // A receding card still owns a snapshot; do not animate private content.
+        root.open = false
+        root.hold(-1)
+        root.currentId = -1
+        root.card = null
+        light.stop()
+        bloom.jump()
+        Qt.callLater(root.reconcile)
+    }
     property bool open: false
     readonly property real progress: Math.min(1, bloom.value)
     readonly property bool interactive: root.open && root.progress >= 0.9
@@ -104,7 +116,7 @@ Item {
     }
     function updateCard(n: var): void {
         const entry = String(n.desktopEntry ?? "")
-        root.card = { name: String(n.appName ?? ""),
+        root.card = { streamerKey: n.streamerKey, name: String(n.appName ?? ""),
             icon: Presentation.appIcon(String(n.appIcon || (entry ? DesktopEntries.byId(entry)?.icon : "") || "")),
             summary: String(n.summary ?? ""), message: Presentation.plainBody(n.body),
             image: Presentation.avatar(n), time: Number(n.time ?? 0), canReply: Boolean(n.canReply),

@@ -37,6 +37,7 @@ Requires:       zenity
 Requires:       ppd-service
 Requires:       NetworkManager
 Requires:       NetworkManager-wifi
+Requires:       dnsmasq
 Requires:       curl
 Requires:       libnotify
 Requires:       inotify-tools
@@ -46,6 +47,7 @@ Requires:       lv2-calf-plugins
 Suggests:       kde-connect
 Suggests:       git
 Suggests:       qt6-qtimageformats
+Suggests:       iw
 
 %description
 ryoku-shell, built from the shared Ryoku source and package payload recipe.

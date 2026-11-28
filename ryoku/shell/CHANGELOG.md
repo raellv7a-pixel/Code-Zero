@@ -1,6 +1,13 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Prism adds Privacy settings.** Protect selected windows from compatible
+  Hyprland captures and choose separately which alerts Style-X's Streamer
+  Mode hides. Quick Controls can turn the mode on manually; supported portal
+  shares can turn it on automatically without disturbing the Island's layout.
+- **Hotspot settings have their own section in Prism.** Style-X and Ryoku
+  use the same NetworkManager profile for sharing and startup. The CachyOS
+  diagnostic offers an explicit, reversible repair only on supported UFW setups.
 - **Style-X brings Adaptive Notifications into the Island.** The Island's
   outline expands to show a preview and then returns to a pending indicator
   without deleting history. The Notification Center groups alerts by app;

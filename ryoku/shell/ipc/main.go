@@ -41,6 +41,13 @@ func main() {
 		}
 		return
 	}
+	if args[0] == "hotspot-boot" && len(args) == 1 {
+		if err := runHotspotBoot(); err != nil {
+			fmt.Fprintln(os.Stderr, "ryoku-shell:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if args[0] == "theme" && len(args) == 2 && args[1] == "catalog" {
 		// The colour-scheme catalog is static (compiled in) and larger than the
 		// daemon's 8192-byte socket reply, so print it here without a round trip;

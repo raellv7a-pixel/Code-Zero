@@ -1,0 +1,372 @@
+#!/usr/bin/python3 -I
+"""Explicit live-only IPv4 exceptions for the standard CachyOS UFW layout."""
+# Supported case: https://github.com/CachyOS/distribution/issues/486
+
+import collections
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+from dataclasses import dataclass
+
+
+PREFIX = 'cz-iris-hotspot-v1:'
+ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C', 'HOME': '/root'}
+INPUT = 'ufw-user-input'
+FORWARD = 'ufw-user-forward'
+PRIVATE = tuple(ipaddress.IPv4Network(s) for s in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+class Unsupported(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Unsupported(message)
+
+
+def run(tool, *args, data=None):
+    try:
+        result = subprocess.run(
+            ['/usr/bin/' + tool, *args], input=data, capture_output=True,
+            text=True, env=ENV, cwd='/', timeout=8, check=True,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        raise Unsupported(f'{tool} is unavailable or could not verify the live state.') from None
+
+
+def json_run(tool, *args):
+    return json.loads(run(tool, *args))
+
+
+def nm(fields, *args):
+    return run('nmcli', '--colors', 'no', '--escape', 'no', '-g', fields, *args)
+
+
+def iface(name):
+    # No iptables wildcard (+), option prefix or restore-file syntax.
+    return bool(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}', name)) and name != 'lo'
+
+
+@dataclass(frozen=True)
+class Scope:
+    ap: str
+    uplink: str
+    address: ipaddress.IPv4Interface
+
+    def __post_init__(self):
+        a = self.address
+        require(iface(self.ap) and iface(self.uplink) and self.ap != self.uplink
+                and 24 <= a.network.prefixlen <= 30 and any(a.network.subnet_of(n) for n in PRIVATE)
+                and a.ip not in (a.network.network_address, a.network.broadcast_address),
+                'The hotspot uses an unsupported interface or private IPv4 subnet.')
+
+    @property
+    def tag(self):
+        return f'{PREFIX}{self.ap}:{self.uplink}:{self.address}'
+
+    def rules(self):
+        subnet, gateway = str(self.address.network), str(self.address.ip) + '/32'
+        suffix = ['-m', 'comment', '--comment', self.tag, '-j', 'ACCEPT']
+        for source, dest in (('0.0.0.0/32', '255.255.255.255/32'),
+                             (subnet, '255.255.255.255/32'), (subnet, gateway)):
+            yield tuple([INPUT, '-s', source, '-d', dest, '-i', self.ap, '-p', 'udp',
+                         '-m', 'udp', '--sport', '68', '--dport', '67', *suffix])
+        for protocol in ('udp', 'tcp'):
+            yield tuple([INPUT, '-s', subnet, '-d', gateway, '-i', self.ap, '-p', protocol,
+                         '-m', protocol, '--dport', '53', *suffix])
+        yield tuple([FORWARD, '-s', subnet, '-i', self.ap, '-o', self.uplink,
+                     '-m', 'conntrack', '--ctstate', 'NEW', *suffix])
+
+
+def applied_settings(device):
+    path = nm('GENERAL.DBUS-PATH', 'device', 'show', device)
+    require(re.fullmatch(r'/org/freedesktop/NetworkManager/Devices/\d+', path),
+            'NetworkManager did not identify the active hotspot device.')
+    result = json_run('busctl', '--system', '--json=short', '--allow-interactive-authorization=no', 'call',
+                      'org.freedesktop.NetworkManager', path, 'org.freedesktop.NetworkManager.Device',
+                      'GetAppliedConnection', 'u', '0')
+    require(result.get('type') == 'a{sa{sv}}t', 'NetworkManager returned unsupported applied settings.')
+    return result['data'][0]
+
+
+def managed_profile(settings, uuid):
+    def value(section, prop, kind):
+        variant = settings.get(section, {}).get(prop, {})
+        return variant.get('data') if variant.get('type') == kind else None
+
+    user = value('user', 'data', 'a{ss}')
+    return (value('connection', 'id', 's') == 'RyokuHotspot'
+            and value('connection', 'uuid', 's') == uuid
+            and value('connection', 'type', 's') == '802-11-wireless'
+            and value('802-11-wireless', 'mode', 's') == 'ap'
+            and value('ipv4', 'method', 's') == 'shared'
+            and isinstance(user, dict) and user.get('ryoku.hotspot.owner') == '1')
+
+
+def dhcp_policy_rule(protocol, port):
+    return ('-p', protocol, '-m', protocol, '--dport', str(port), '-j', 'ufw-skip-to-policy-input')
+
+
+def hotspot_device(active, name, settings):
+    candidates = []
+    for row in active.splitlines():
+        uuid, device = row.split(':', 1)
+        require(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uuid),
+                'NetworkManager returned an ambiguous active connection.')
+        if name(uuid) != 'RyokuHotspot':
+            continue
+        require(iface(device) and managed_profile(settings(device), uuid),
+                'The active RyokuHotspot profile is not owned by Style-X or is not an IPv4 shared AP.')
+        candidates.append(device)
+    require(len(candidates) == 1, 'Start exactly one Style-X managed hotspot before diagnosing UFW.')
+    return candidates[0]
+
+
+def conventional_routes(rules):
+    expected = [(0, 'local'), (32766, 'main'), (32767, 'default')]
+    return len(rules) == len(expected) and all(
+        {k: v for k, v in rule.items() if k != 'protocol'} ==
+        {'priority': priority, 'src': 'all', 'table': table}
+        for rule, (priority, table) in zip(rules, expected)
+    )
+
+
+def discover():
+    ap = hotspot_device(nm('UUID,DEVICE', 'connection', 'show', '--active'),
+                        lambda uuid: nm('connection.id', 'connection', 'show', 'uuid', uuid),
+                        applied_settings)
+    require(nm('GENERAL.STATE', 'device', 'show', ap) in ('100', '100 (connected)'),
+            'The NetworkManager hotspot AP is not fully connected.')
+    addresses = json_run('ip', '-j', '-4', 'address', 'show', 'dev', ap, 'scope', 'global')
+    info = [a for link in addresses for a in link.get('addr_info', [])]
+    require(len(info) == 1, 'The AP does not have exactly one global IPv4 address.')
+    address = ipaddress.IPv4Interface(f"{info[0]['local']}/{info[0]['prefixlen']}")
+    require(conventional_routes(json_run('ip', '-j', '-4', 'rule', 'show')),
+            'Custom IPv4 routing policy, VPN or VRF: no firewall correction was made.')
+    routes = json_run('ip', '-j', '-4', 'route', 'show', 'table', 'main', 'default')
+    require(len(routes) == 1 and routes[0].get('gateway') and 'nexthops' not in routes[0]
+            and not routes[0].get('flags'), 'No unique, conventional IPv4 gateway was found.')
+    scope = Scope(ap, routes[0]['dev'], address)
+    gateway = ipaddress.IPv4Address(routes[0]['gateway'])
+    require(gateway not in address.network
+            and nm('GENERAL.STATE', 'device', 'show', scope.uplink) in ('100', '100 (connected)')
+            and nm('GENERAL.TYPE', 'device', 'show', scope.uplink) in ('ethernet', 'wifi'),
+            'The default gateway is not on a separate connected NetworkManager Ethernet or Wi-Fi uplink.')
+    connected = json_run('ip', '-j', '-4', 'route', 'show', 'table', 'main', str(address.network))
+    require(len(connected) == 1 and connected[0].get('dev') == ap and connected[0].get('scope') == 'link'
+            and connected[0].get('protocol') == 'kernel' and connected[0].get('prefsrc') == str(address.ip),
+            'The hotspot subnet does not have a unique kernel route bound to the AP.')
+    # FIB-only lookups; no connection to either destination is made. Testing
+    # both halves of IPv4 detects common split-default VPN routes.
+    client = str(next(host for host in address.network.hosts() if host != address.ip))
+    for destination in ('1.1.1.1', '208.67.222.222'):
+        path = json_run('ip', '-j', '-4', 'route', 'get', 'fibmatch', destination, 'from', client, 'iif', ap)
+        require(len(path) == 1 and path[0].get('dev') == scope.uplink
+                and path[0].get('gateway') == str(gateway) and path[0].get('dst') == 'default',
+                'Forwarded traffic does not use the verified default gateway; check VPN or split routes.')
+    require(Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '1',
+            'NetworkManager has not enabled IPv4 forwarding.')
+    return scope
+
+
+def owned_rules(rules):
+    found = []
+    for rule in rules:
+        for token in rule:
+            if not token.startswith(PREFIX):
+                continue
+            try:
+                ap, uplink, address = token.removeprefix(PREFIX).split(':')
+                scope = Scope(ap, uplink, ipaddress.IPv4Interface(address))
+                require(rule in scope.rules(), 'Unknown rule under the Style-X ownership tag; nothing was changed.')
+                found.append(rule)
+            except ValueError:
+                raise Unsupported('Malformed Style-X rule ownership tag; nothing was changed.') from None
+    require(len(found) == len(set(found)), 'Duplicate Style-X rule ownership; nothing was changed.')
+    return found
+
+
+def filter_snapshot():
+    require('(nf_tables)' in run('iptables', '--version')
+            and '(nf_tables)' in run('iptables-restore', '--version'), 'Only the iptables-nft UFW backend is supported.')
+    legacy = Path('/proc/net/ip_tables_names')
+    require(not legacy.exists() or not legacy.read_text().strip(), 'A legacy IPv4 iptables backend is also loaded.')
+    lines = [shlex.split(line) for line in run('iptables', '-S').splitlines()]
+    policies = {parts[1]: parts[2] for parts in lines if parts[0] == '-P'}
+    rules = [tuple(parts[1:]) for parts in lines if parts[0] == '-A']
+    return policies, rules
+
+
+def verify_ufw(policies, rules):
+    status = run('ufw', 'status', 'verbose').splitlines()
+    require('Status: active' in status and any(line.startswith('Default: deny (incoming), allow (outgoing), deny (routed)')
+                                             for line in status)
+            and policies == {'INPUT': 'DROP', 'FORWARD': 'DROP', 'OUTPUT': 'ACCEPT'},
+            'UFW is not active with the supported default deny/allow/deny policies.')
+    owned = owned_rules(rules)
+    chains = collections.defaultdict(list)
+    for rule in rules:
+        if rule not in owned:
+            chains[rule[0]].append(rule[1:])
+    for direction in ('input', 'output', 'forward'):
+        stages = ['before-logging', 'before', 'after', 'after-logging', 'reject']
+        if direction != 'forward':
+            stages.append('track')
+        require(chains[direction.upper()] == [('-j', f'ufw-{stage}-{direction}') for stage in stages],
+                'Nonstandard IPv4 UFW hook order; inspect the firewall manually.')
+    allowed_after_input = {dhcp_policy_rule(protocol, port) for protocol, port in
+                           (('udp', 137), ('udp', 138), ('tcp', 139), ('tcp', 445), ('udp', 67), ('udp', 68))}
+    allowed_after_input.add(('-m', 'addrtype', '--dst-type', 'BROADCAST', '-j', 'ufw-skip-to-policy-input'))
+    require(set(chains['ufw-after-input']) <= allowed_after_input
+            and not chains['ufw-after-forward'] and not chains['ufw-reject-input']
+            and not chains['ufw-reject-forward'] and not chains['ufw-track-input'],
+            'Nonstandard UFW rules follow the user chains; no exception was applied.')
+    require(all(rule[-2:] == ('-j', 'LOG') for direction in ('input', 'forward')
+                for rule in chains['ufw-after-logging-' + direction]),
+            'A custom UFW logging chain changes packet disposition.')
+    for direction in ('input', 'forward'):
+        require(not chains['ufw-user-' + direction] and not chains['ufw-before-logging-' + direction],
+                'Existing custom UFW input or forward rules need manual review.')
+        before = chains['ufw-before-' + direction]
+        established = ('-m', 'conntrack', '--ctstate', 'RELATED,ESTABLISHED', '-j', 'ACCEPT')
+        require(before and before[-1] == ('-j', 'ufw-user-' + direction) and established in before,
+                'UFW user-chain placement or default established return path could not be verified.')
+        for rule in before[:-1]:
+            known_accept = rule in (established, ('-i', 'lo', '-j', 'ACCEPT'),
+                                    ('-p', 'udp', '-m', 'udp', '--sport', '67', '--dport', '68', '-j', 'ACCEPT'),
+                                    ('-d', '224.0.0.251/32', '-p', 'udp', '-m', 'udp', '--dport', '5353', '-j', 'ACCEPT'),
+                                    ('-d', '239.255.255.250/32', '-p', 'udp', '-m', 'udp', '--dport', '1900', '-j', 'ACCEPT'))
+            icmp = (len(rule) == 8 and rule[:5] == ('-p', 'icmp', '-m', 'icmp', '--icmp-type')
+                    and rule[5] in ('0', '3', '4', '8', '11', '12') and rule[-2:] == ('-j', 'ACCEPT'))
+            invalid = rule in (('-m', 'conntrack', '--ctstate', 'INVALID', '-j', 'DROP'),
+                               ('-m', 'conntrack', '--ctstate', 'INVALID', '-j', 'ufw-logging-deny'))
+            require(known_accept or icmp or invalid or rule == ('-j', 'ufw-not-local'),
+                    'Custom rules precede the UFW user chains; no exception was applied.')
+    local = chains['ufw-not-local']
+    require(len(local) == 5 and local[:3] == [('-m', 'addrtype', '--dst-type', kind, '-j', 'RETURN')
+                                             for kind in ('LOCAL', 'MULTICAST', 'BROADCAST')]
+            and local[3][-2:] == ('-j', 'ufw-logging-deny') and local[4] == ('-j', 'DROP'),
+            'Nonstandard UFW local/broadcast handling.')
+    require(dhcp_policy_rule('udp', 67) in chains['ufw-after-input']
+            and chains['ufw-skip-to-policy-input'] == [('-j', 'DROP')],
+            'The reported default UFW DHCP drop path was not found.')
+    return owned
+
+
+def verify_nft(objects, scope):
+    # Restrict correction to UFW plus NetworkManager's native nftables backend.
+    # No changes to NM's table or any base-chain policy, and no parallel IPv4 hooks.
+    table = 'nm-shared-' + scope.ap
+    filter_hooks = {('INPUT', 'input'), ('OUTPUT', 'output'), ('FORWARD', 'forward')}
+    nm_hooks = {('nat_postrouting', 'postrouting'), ('filter_forward', 'forward'), ('filter_input', 'input')}
+    nat = []
+    nat_hook = False
+    seen_filter = set()
+    for entry in objects:
+        chain = entry.get('chain', {})
+        if 'hook' in chain and chain['family'] != 'ip6':
+            signature = (chain['name'], chain['hook'])
+            require(chain['family'] == 'ip' and (
+                (chain['table'] == 'filter' and signature in filter_hooks)
+                or (chain['table'] == table and signature in nm_hooks and chain.get('policy') == 'accept')
+            ), 'Additional or nonstandard packet-filter hooks were found.')
+            if chain['table'] == 'filter':
+                require(chain.get('type') == 'filter' and chain.get('prio') == 0,
+                        'Unexpected priority in the UFW base chains.')
+                seen_filter.add(signature)
+            elif signature == ('nat_postrouting', 'postrouting'):
+                require(chain.get('type') == 'nat' and chain.get('prio') == 100,
+                        'NetworkManager NAT has an unexpected hook.')
+                nat_hook = True
+            else:
+                require(chain.get('type') == 'filter' and chain.get('prio') == 0,
+                        'NetworkManager uses unexpected filter hooks.')
+        rule = entry.get('rule', {})
+        if (rule.get('family'), rule.get('table'), rule.get('chain')) == ('ip', table, 'nat_postrouting'):
+            nat.append(rule['expr'])
+    require(seen_filter == filter_hooks and nat_hook, 'UFW filter hooks or NetworkManager NAT are missing.')
+    def match(field, op):
+        subnet = scope.address.network
+        return {'match': {'op': op, 'left': {'payload': {'protocol': 'ip', 'field': field}},
+                          'right': {'prefix': {'addr': str(subnet.network_address), 'len': subnet.prefixlen}}}}
+    require(nat == [[match('saddr', '=='), match('daddr', '!='), {'masquerade': None}]],
+            'The live NetworkManager masquerade for this hotspot subnet could not be verified.')
+
+
+def transaction(verb, rules):
+    require(verb in ('-A', '-D'), 'Invalid internal firewall operation.')
+    # All tokens are canonical, validated generated rules (no shell evaluation).
+    return '*filter\n' + ''.join(verb + ' ' + ' '.join(rule) + '\n' for rule in rules) + 'COMMIT\n'
+
+
+def verify_result(expected):
+    message = 'The firewall command finished, but the live rule change could not be confirmed. Diagnose again.'
+    try:
+        _, rules = filter_snapshot()
+        matches = set(owned_rules(rules)) == expected
+    except (Unsupported, OSError, ValueError, IndexError):
+        raise Unsupported(message) from None
+    require(matches, message)
+
+
+def operate(operation):
+    require(re.search(r'^ID=(?:cachyos|"cachyos"|\'cachyos\')$', Path('/etc/os-release').read_text(), re.M),
+            'This correction is only available on CachyOS.')
+    policies, rules = filter_snapshot()
+    owned = owned_rules(rules)
+    if operation == 'revert':
+        if owned:
+            run('iptables-restore', '--wait', '3', '--noflush', data=transaction('-D', owned))
+            verify_result(set())
+        return 'reverted', 'Live Style-X rules removed.' if owned else 'No live Style-X rules to remove.', False
+    try:
+        scope = discover()
+        verify_ufw(policies, rules)
+        verify_nft(json_run('nft', '-j', 'list', 'ruleset')['nftables'], scope)
+        expected = set(scope.rules())
+        require(set(owned) <= expected, 'Rules from a different hotspot scope remain. Revert those first.')
+        detail = f'IPv4 hotspot {scope.ap} ({scope.address.network}), uplink {scope.uplink}.'
+        if set(owned) == expected:
+            return 'applied', detail + ' Live exceptions are already present.', True
+        if operation == 'diagnose':
+            return 'ready', detail + ' UFW matches the reported DHCP and forwarding failure pattern; no change made.', bool(owned)
+        require(filter_snapshot() == (policies, rules) and discover() == scope,
+                'Firewall or hotspot changed during diagnosis. Try again after it settles.')
+        verify_nft(json_run('nft', '-j', 'list', 'ruleset')['nftables'], scope)
+        run('iptables-restore', '--wait', '3', '--noflush',
+            data=transaction('-A', [rule for rule in scope.rules() if rule not in owned]))
+        verify_result(expected)
+        return 'applied', detail + ' Temporary UFW exceptions added; test with a client.', True
+    except Unsupported as error:
+        return 'unsupported', str(error), bool(owned)
+
+
+def main():
+    result = ('unsupported', 'Invalid firewall request.', False)
+    if len(sys.argv) == 2 and sys.argv[1] in ('diagnose', 'apply', 'revert'):
+        try:
+            require(os.getuid() == os.geteuid() == 0 and int(os.environ.get('PKEXEC_UID', '0')) > 0,
+                    'Use the interactive Style-X system authorization prompt.')
+            fd = os.open('/run/ryoku-iris-hotspot-firewall.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result = operate(sys.argv[1])
+            finally:
+                os.close(fd)
+        except Unsupported as error:
+            result = ('unsupported', str(error), False)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            result = ('unsupported', 'The live state is unavailable, busy or in an unsupported format.', False)
+    print(json.dumps(dict(zip(('status', 'message', 'owned'), result))))
+
+
+if __name__ == '__main__':
+    main()

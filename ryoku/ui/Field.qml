@@ -13,6 +13,7 @@ Rectangle {
     property bool toolbar: false      // 36 in a toolbar, 30 in a sheet
     property bool readOnly: false     // shows a value the screen does not own
     property bool secret: false       // masked, for a password
+    property bool sensitive: false   // suppress IME learning even while revealed
     property bool clearOnEscape: true
     readonly property bool focused: input.activeFocus
     signal committed(string value)
@@ -43,6 +44,8 @@ Rectangle {
         font.pixelSize: field.tabular ? 11 : 12
         selectByMouse: true
         echoMode: field.secret ? TextInput.Password : TextInput.Normal
+        inputMethodHints: field.sensitive ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+            | (field.secret ? Qt.ImhHiddenText : Qt.ImhNone) : Qt.ImhNone
         passwordCharacter: "\u2022"
         readOnly: field.readOnly
         clip: true

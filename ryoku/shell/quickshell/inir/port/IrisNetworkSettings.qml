@@ -17,7 +17,6 @@ Singleton {
     readonly property var topic: Ryoku.NetworkTopic
     readonly property IrisNetworkWifi wifi: IrisNetworkWifi { active: root.active }
     readonly property IrisNetworkBluetooth bluetooth: IrisNetworkBluetooth { active: root.active }
-    readonly property IrisNetworkHotspot hotspot: IrisNetworkHotspot { device: wifi.device?.name ?? ""; onDeviceChanged: if (root.active) refresh() }
     readonly property IrisNetworkPhone phone: IrisNetworkPhone {}
     readonly property IrisNetworkVpn vpn: IrisNetworkVpn { active: root.active }
 
@@ -61,7 +60,6 @@ Singleton {
 
     function refresh(): void {
         if (!root.active) return;
-        root.hotspot.refresh();
         root.phone.refresh();
         if (!readIsolation.running && !changeIsolation.running) readIsolation.running = true;
     }
@@ -153,7 +151,7 @@ Singleton {
     }
 
     function row(group: string, key: string, label: string, kind: string, options: var): var {
-        const glyphs = { "Wi-Fi": "wifi", "Bluetooth": "bluetooth", "Ethernet": "lan", "VPN": "vpn_lock", "DNS": "dns" };
+        const glyphs = { "Wi-Fi": "wifi", "Hotspot": "wifi_tethering", "Bluetooth": "bluetooth", "Ethernet": "lan", "VPN": "vpn_lock", "DNS": "dns" };
         // Preserve getters for values that change without rebuilding the page's row model.
         const spec = { section: root.page.id, group: group, path: "ryoku.connections." + key, label: label, kind: kind, glyph: glyphs[group] };
         for (const key of Object.keys(options)) Object.defineProperty(spec, key, Object.getOwnPropertyDescriptor(options, key));
@@ -232,13 +230,8 @@ Singleton {
             state: () => wifi.backend, set: value => wifi.setBackend(value), locked: () => wifi.backendBusy || wifi.connecting || wifi.changing,
             choices: [{ value: "iwd", label: "iwd" }, { value: "wpa_supplicant", label: "wpa_supplicant" }],
             description: "The networking service restarts when the backend changes.", note: () => wifi.error, keywords: ["NetworkManager", "WPA3"] }),
-        root.wifiRow("hotspot.enabled", "Wi-Fi hotspot", "switch", { part: "Hotspot", state: () => hotspot.enabled, set: value => hotspot.setEnabled(value),
-            locked: () => hotspot.busy, note: () => hotspot.error, keywords: ["tether", "access point", "share internet"] }),
-        root.wifiRow("hotspot.name", "Network name", "text", { part: "Hotspot", state: () => hotspot.name,
-            set: value => hotspot.setName(value), locked: () => hotspot.busy }),
-        root.wifiRow("hotspot.password", "Hotspot password", "list", { part: "Hotspot", fullWidth: true, view: Qt.resolvedUrl("IrisNetworkSecret.qml"),
-            minimum: 8, maximum: 64, button: "Save", description: "Use at least 8 characters. Starting a hotspot without a password generates one.",
-            secret: () => hotspot.password, submit: value => hotspot.setPassword(value), locked: () => hotspot.busy }),
+        root.row("Hotspot", "hotspot", "Wi-Fi hotspot", "list", { fullWidth: true, view: Qt.resolvedUrl("IrisNetworkHotspot.qml"),
+            keywords: ["tether", "access point", "share internet", "SSID", "password", "QR", "CachyOS"] }),
         root.btRow("power", "Bluetooth radio", "switch", { showIf: () => !!bluetooth.adapter || bluetooth.softBlocked,
             state: () => bluetooth.enabled, set: value => bluetooth.setEnabled(value), locked: () => bluetooth.hardBlocked || bluetooth.powerBusy,
             note: () => bluetooth.error || (bluetooth.softBlocked ? Ui.I18n.tr("The radio is software blocked; the toggle unblocks it.") : "") }),

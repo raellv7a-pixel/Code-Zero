@@ -155,6 +155,7 @@ install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/
 install -m 644 -- "$port/"IrisQuickApps{Settings,Page}.qml "$payload/ryokuPort/"
 install -m 644 -- "$root/ryoku/ui/AppPicker.qml" "$payload/ryokuPort/IrisAppPicker.qml"
 install -m 644 -- "$port/"IrisNetwork{Settings,Wifi,Bluetooth,Hotspot,Phone,IpEditor,Secret,Import,Vpn}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"Iris{PrivacySettings,WindowPrivacy,Streamer,StreamerApps,HotspotFirewall}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{ProfileSettings,ProfileTransfer,ImportSettings,RashinSettings,FastfetchSettings,FastfetchEmblems,FastfetchModules,FastfetchPreview,StoreSettings}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"{PrismOrganization.js,IrisDisplayTransaction.qml} "$payload/ryokuPort/"
 install -m 644 -- "$port/"Prism{Category,Subnav}.qml "$payload/$family_destination/prism/parts/"
@@ -201,6 +202,11 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton IrisRecordingSettings 1.0 IrisRecordingSettings.qml' \
   'singleton IrisDictationSettings 1.0 IrisDictationSettings.qml' \
   'singleton IrisNetworkSettings 1.0 IrisNetworkSettings.qml' \
+  'singleton IrisPrivacySettings 1.0 IrisPrivacySettings.qml' \
+  'singleton IrisStreamer 1.0 IrisStreamer.qml' \
+  'IrisStreamerApps 1.0 IrisStreamerApps.qml' \
+  'IrisWindowPrivacy 1.0 IrisWindowPrivacy.qml' \
+  'IrisHotspotFirewall 1.0 IrisHotspotFirewall.qml' \
   'singleton IrisProfileSettings 1.0 IrisProfileSettings.qml' \
   'singleton IrisImportSettings 1.0 IrisImportSettings.qml' \
   'singleton IrisFastfetchSettings 1.0 IrisFastfetchSettings.qml' \
@@ -1198,7 +1204,7 @@ patch("prism/model/PrismModel.qml", [
      '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] },\n            { id: "appoverrides", groups: ["App overrides"] }'),
     ('groups: ["Mouse", "Trackpad", "Pointer", "Hot corners"]', 'groups: ["Mouse", "Trackpad", "Pointer", "Hot corners", "Touch gestures"]'),
     ("        for (const section of IrisOptions.sections) {",
-     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page])) {\n            if (section.available === false) continue"),
+     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisPrivacySettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page])) {\n            if (section.available === false) continue"),
     ("        let designPlaced = false\n", ""),
     ('''        for (const spec of IrisOptions.settings) {''', '''        const own = IrisOptions.settings.filter(spec => !root.designRowOf(spec)
             && !["language.ui", "time.format"].includes(spec.path)
@@ -1215,6 +1221,7 @@ patch("prism/model/PrismModel.qml", [
                                       IrisDesktopLists.rows, IrisShortcutSettings.rows, IrisQuickAppsSettings.rows, IrisUpdateSettings.rows,
                                       IrisLockSettings.rows, IrisWallpaperSettings.rows, IrisPowerSettings.rows,
                                       IrisAnimationSettings.rows, IrisRecordingSettings.rows, IrisNetworkSettings.rows,
+                                      IrisPrivacySettings.rows,
                                       IrisDictationSettings.rows, IrisProfileSettings.rows, IrisFastfetchSettings.rows,
                                       IrisRashinSettings.rows, IrisImportSettings.rows, IrisStoreSettings.rows)) {'''),
     ('''            if (root.designRowOf(spec)) {
@@ -2803,8 +2810,12 @@ patch("style/IrisStyle.qml", [
      '''    readonly property var islandActivityKinds: ["record", "timer", "task", "camera", "call"]'''),
 ], port_import=False)
 notifications = Path(sys.argv[2]).parent / "notifications"
-for overlay in ("service", "integration"):
+for overlay in ("service", "integration", "privacy"):
     runpy.run_path(str(notifications / (overlay + ".py")))["apply"](payload, patch)
+
+hotspot_toggle = Path("modules/common/models/quickToggles/HotspotToggle.qml")
+hotspot_source = Path(sys.argv[2]).parents[1] / hotspot_toggle
+(payload / hotspot_toggle).write_text(re.sub(r"(?m)^import inir(?=\.|\s)", "import qs", hotspot_source.read_text()))
 
 # One lookup for both original and ported Style-X labels; the shared Ryoku
 # catalog remains the fallback for strings common to other surfaces.
@@ -2823,7 +2834,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

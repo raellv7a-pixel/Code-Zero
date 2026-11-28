@@ -79,6 +79,8 @@ python3 "$preview" exec python3 /preview/style-x-special-workspaces.py
 python3 "$preview" stop
 ```
 
+Para Privacidade, Modo Streamer e Hotspot, siga a [matriz do Lab dedicada](style-x-privacy-hotspot.md#matriz-de-homologação). A prévia gráfica não acessa a rede do host; o aceite do firewall e do boot exige uma VM separada.
+
 As capturas e os eventos Wayland ficam em `$lab/special-workspaces/`. O teste
 cobre a dock com e sem janela, revelação pela borda, transferência entre saídas
 e ciclos de recolher/restaurar com `follow_mouse` 0 e 1. Para homologar um

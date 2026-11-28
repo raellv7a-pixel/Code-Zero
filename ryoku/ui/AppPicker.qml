@@ -13,6 +13,7 @@ Rectangle {
     property var apps: []          // [{ name, cmd }] or [{ name, desktopId, iconSource }]
     property string current: ""    // current command or desktop ID
     property bool desktopMode: false
+    property bool showDesktopId: true
     signal picked(string cmd)
     signal dismissed()
 
@@ -162,6 +163,7 @@ Rectangle {
                 }
                 Text {
                     width: parent.width
+                    visible: !pick.desktopMode || pick.showDesktopId
                     text: pick.appValue(appRow.modelData)
                     color: appRow.highlighted ? Tokens.inkOnBone : Tokens.inkFaint
                     font.family: Tokens.mono; font.pixelSize: 9; elide: Text.ElideRight

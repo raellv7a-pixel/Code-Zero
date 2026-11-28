@@ -113,6 +113,9 @@ func runCaps() error {
 	if quickAppsSupported(version) {
 		supports = append(supports, wm.CapQuickApps)
 	}
+	if windowPrivacySupported(version) {
+		supports = append(supports, wm.CapWindowPrivacy)
+	}
 	caps := wm.Caps{
 		Name:           wm.ProviderHyprland,
 		Version:        version,

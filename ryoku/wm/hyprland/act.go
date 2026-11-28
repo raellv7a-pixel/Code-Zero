@@ -39,6 +39,9 @@ func runAct(args []string) error {
 	}
 
 	switch action {
+	case wm.ActionWindowPrivacy:
+		return runWindowPrivacy(rest)
+
 	case wm.ActionWindowFocus:
 		id, err := arg(rest, 0, "window id")
 		if err != nil {

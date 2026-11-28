@@ -31,6 +31,12 @@ ColumnLayout {
         : Notifications.gameModeSuppressionActive ? Translation.tr("Game mode") : ""
     readonly property bool replyActive: root.pageActive && (root.replyingTo?.canReply ?? false)
     property var replyingTo: null
+    Connections {
+        target: Notifications
+        function onListChanged(): void {
+            if (root.replyingTo && !Notifications.list.includes(root.replyingTo)) root.replyingTo = null
+        }
+    }
     property var expandedGroups: new Set()
 
     spacing: root.pad

@@ -14,6 +14,7 @@ policy allowing normal banners (no DND/fullscreen); do not open the history
 surface during check. The harness never clears the shell's entire history.
 
     notices check --keep             # real sender signals + written history
+    notices check-private            # enable Streamer Mode and select only Lab Chat first
     notices send all                 # independent fixtures for visual review
     notices send original           # inspect before/after a same-ID update
     notices replace
@@ -58,7 +59,7 @@ APP_DATA = {
     "chat": ("Lab Chat", "internet-chat"),
     "files": ("Lab Files", "system-file-manager"),
 }
-FIXTURES = ("simple", "complex", "reply", "original", "burst", "critical", "transient")
+FIXTURES = ("simple", "complex", "public", "reply", "original", "burst", "critical", "transient")
 CONTROL_XML = f"""<node><interface name="{CONTROL}">
   <method name="Status"><arg type="s" direction="out"/></method>
   <method name="Send"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
@@ -175,6 +176,7 @@ class Sender:
         app, summary, body, urgency, timeout = {
             "simple": ("mail", "Lab · A quiet arrival", "The plain notification has no actions or image.", 1, 1700),
             "complex": ("chat", "Lab · Field notes", "<b>North ridge</b><br>A longer note with an image and two actions.", 1, 45000),
+            "public": ("files", "Lab · Public transfer", "This app is not selected in Streamer Mode.", 1, 10000),
             "reply": ("chat", "Lab · Reply requested", "Reply here without opening the sender.", 1, 45000),
             "original": ("files", "Lab · Transfer queued", "This is the original transfer notification.", 1, 10000),
             "replacement": ("files", "Lab · Transfer complete", "The same protocol ID now carries an updated summary.", 1, 10000),
@@ -189,6 +191,8 @@ class Sender:
         if kind == "complex":
             hints["image-data"] = image_data()
             actions = [action, "Acknowledge", action + "-later", "Later"]
+        if kind == "public":
+            actions = [action, "Acknowledge"]
         if kind == "reply":
             action = "inline-reply"
             actions = [action, "Reply"]
@@ -382,6 +386,28 @@ def check(media, bus, root, keep):
                     control(bus, "Close", "(u)", ident)
 
 
+def check_private(media, bus, root):
+    created = []
+    try:
+        for kind in ("complex", "public"):
+            fixture, = control(bus, "Send", "(s)", kind)
+            created.append(fixture)
+        private, public = created
+        until(lambda: any(all(matching(rows, fixture) for fixture in created) for _, rows in written_history()),
+              "the private and public notices were not both received and saved")
+        output = media.command("qs", "-p", root, "ipc", "call", "notifications", "invokeAction", private["action"])
+        require(output == "No notification offers " + private["action"], f"private action exposed: {output!r}")
+        action = invoke(media, bus, root, public)
+        until(lambda: any(matching(rows, private) and not matching(rows, public) for _, rows in written_history()),
+              "invoking the public action lost private history")
+        print(json.dumps({"privateHistoryRetained": private["id"], "privateActionHidden": True, "publicAction": action}, indent=2))
+    finally:
+        live = set(control(bus, "Status")["live"])
+        for fixture in created:
+            if fixture["id"] in live:
+                control(bus, "Close", "(u)", fixture["id"])
+
+
 def latest(state, key):
     ident = state["latest"].get(key)
     require(ident is not None, f"no {key} has been sent")
@@ -401,6 +427,7 @@ def parse_args():
     cli.add_parser("close", help="close a fixture from the original sender").add_argument("notice", metavar="KEY_OR_ID")
     roots = ("/preview/upstream", "/opt/ryoku/style-x")
     for verb, help_text in (("check", "verify ingress, replacement, history, close, action and transient expiry"),
+                            ("check-private", "verify selective visibility, actions and retained history with Streamer Mode active"),
                             ("action", "invoke the last complex fixture action with pinned shell IPC")):
         probe = cli.add_parser(verb, help=help_text)
         probe.add_argument("--shell-root", choices=roots, default=roots[0])
@@ -455,6 +482,8 @@ def main():
                 return serve(bus)
             if args.verb == "check":
                 return check(media, bus, args.shell_root, args.keep)
+            if args.verb == "check-private":
+                return check_private(media, bus, args.shell_root)
             if args.verb == "action":
                 fixture = latest(control(bus, "Status"), "complex")
                 print(json.dumps(invoke(media, bus, args.shell_root, fixture), indent=2))

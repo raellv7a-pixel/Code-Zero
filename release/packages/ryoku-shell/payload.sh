@@ -27,6 +27,12 @@ install)
 	esac
 	install -Dm755 "$RYOKU_BUILD_DIR/ryoku-shell" "$destdir/usr/bin/ryoku-shell"
 	install -Dm755 "$RYOKU_BUILD_DIR/ryoku-livewall" "$destdir/usr/bin/ryoku-livewall"
+	if [ "$init" = systemd ]; then
+		units="$destdir/usr/lib/systemd/system"
+		install -Dm644 "$RYOKU_SRC/ryoku/shell/ipc/ryoku-hotspot-boot.service" "$units/ryoku-hotspot-boot.service"
+		install -d "$units/NetworkManager.service.wants"
+		ln -s ../ryoku-hotspot-boot.service "$units/NetworkManager.service.wants/ryoku-hotspot-boot.service"
+	fi
 	for script in "$RYOKU_SRC"/ryoku/shell/scripts/ryoku-*; do
 		[ -f "$script" ] || continue
 		install -Dm755 "$script" "$destdir/usr/bin/${script##*/}"

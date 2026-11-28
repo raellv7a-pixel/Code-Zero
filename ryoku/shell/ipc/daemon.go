@@ -493,6 +493,7 @@ func (d *daemon) bootstrap() {
 	go d.watchMatugenKnobs()
 	go d.ledsWorker()
 	d.startWM()
+	d.startCapture()
 	go d.watchPowerSounds()
 	go d.watchAutoPowerSaver()
 	go d.widgetGateWorker()

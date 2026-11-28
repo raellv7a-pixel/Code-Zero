@@ -22,6 +22,7 @@ const (
 	CapWindowGeometry           Capability = "windowGeometry"
 	CapFocusHistory             Capability = "focusHistory"
 	CapWindowRules              Capability = "windowRules"
+	CapWindowPrivacy            Capability = "windowPrivacy"
 	CapLayerRules               Capability = "layerRules"
 	CapSubmap                   Capability = "submap"
 	CapGlobalShortcuts          Capability = "globalShortcuts"
@@ -121,7 +122,7 @@ func All() []Capability {
 	return []Capability{
 		CapWorkspaces, CapSpecialWorkspace, CapQuickApps, CapWorkspaceMoveToOutput,
 		CapWindowWorkspaceMap, CapWorkspaceFullscreenState, CapWindowGeometry, CapFocusHistory,
-		CapWindowRules, CapLayerRules, CapSubmap, CapGlobalShortcuts,
+		CapWindowRules, CapWindowPrivacy, CapLayerRules, CapSubmap, CapGlobalShortcuts,
 		CapFocusGrab, CapWorkspaceSlideStyle,
 		CapScreenShader, CapPlugins, CapLiveConfigEval, CapConfigReload,
 		CapAnimations, CapCursorSet, CapNativeOverview, CapOverviewBackdrop,

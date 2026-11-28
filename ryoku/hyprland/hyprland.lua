@@ -60,6 +60,7 @@ optional("settings")
 optional("modules.perf_saver")
 
 optional("modules.private")
+optional("modules.window_privacy")
 
 -- GhostType hotkey (the app owns it)
 optional("ghosttype")

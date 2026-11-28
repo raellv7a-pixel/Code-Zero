@@ -31,6 +31,7 @@ Singleton {
         windowGeometry: false,
         focusHistory: false,
         windowRules: false,
+        windowPrivacy: false,
         layerRules: false,
         submap: false,
         globalShortcuts: false,
@@ -372,8 +373,8 @@ Singleton {
     }
 
     // Acknowledged action variant for mutations that must not be persisted
-    // until the compositor confirms them. cb(success, error) runs exactly once
-    // for a reply; capability rejection is an immediate failure.
+    // until the compositor confirms them. cb(success, error, result) runs
+    // exactly once for a reply; capability rejection is an immediate failure.
     function _actStatus(action, cap, args, cb) {
         if (cap !== "" && root.caps[cap] !== true) {
             if (cb) cb(false, "unsupported capability: " + cap);
@@ -389,6 +390,7 @@ Singleton {
     function closeWindow(id) { root._act("window.close", "", [String(id)]); }
     function focusApp(appId) { root._act("app.focus", "", [String(appId)]); }
     function floatWindow(id) { root._act("window.float", "windowFloat", [String(id)]); }
+    function windowPrivacy(args, cb) { root._actStatus("window.privacy", "windowPrivacy", args, cb); }
     // Position is output-relative and all dimensions are logical pixels. The
     // provider validates the opaque id and output rather than silently falling
     // back to the focused window or output. cb(success, error) is optional.
@@ -549,7 +551,7 @@ Singleton {
                 if (typeof pending === "function") {
                     pending((r.ok && typeof r.result === "string") ? r.result : "");
                 } else if (pending && pending.status === true && pending.callback) {
-                    pending.callback(r.ok === true, r.ok === true ? "" : String(r.error || "window-manager action failed"));
+                    pending.callback(r.ok === true, r.ok === true ? "" : String(r.error || "window-manager action failed"), r.result);
                 }
             }
             if (!root._hasStatusPending())

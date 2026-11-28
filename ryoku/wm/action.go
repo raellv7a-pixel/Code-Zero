@@ -35,6 +35,9 @@ const (
 	// ActionWindowHide moves the focused or named window into the provider's
 	// scratch workspace. Providers with native bindings may never call it.
 	ActionWindowHide Action = "window.hide"
+	// ActionWindowPrivacy manages the provider's exact capture-exclusion rules.
+	// It returns JSON for listing rules and candidates and after each mutation.
+	ActionWindowPrivacy Action = "window.privacy"
 
 	// The nine directional acts a keybind means for the window under focus
 	// or the screen it points at: the direction is the whole argument, no
@@ -150,6 +153,8 @@ func (a Action) Capability() Capability {
 		return CapWorkspaces
 	case ActionWorkspaceMoveToOutput, ActionWorkspaceMoveToOutputBy:
 		return CapWorkspaceMoveToOutput
+	case ActionWindowPrivacy:
+		return CapWindowPrivacy
 	case ActionWindowHide, ActionWorkspaceToggleSpecial:
 		return CapSpecialWorkspace
 	case ActionSessionExit:

@@ -46,6 +46,7 @@ SpectrumField 1.0 SpectrumField.qml
 Keycap 1.0 Keycap.qml
 KeyChord 1.0 KeyChord.qml
 KeypressStack 1.0 KeypressStack.qml
+HotspotPanel 1.0 HotspotPanel.qml
 SpectrumMath 1.0 lib/spectrum.js
 PlaceMath 1.0 lib/place.js
 KeypressMath 1.0 lib/keypress.js

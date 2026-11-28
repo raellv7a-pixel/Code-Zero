@@ -268,6 +268,7 @@ func (d *daemon) startNetwork() {
 	n.registerIPCalls(d)
 	n.registerEthernetCalls(d)
 	n.registerVpnCalls(d)
+	n.registerHotspotCalls(d)
 
 	n.publish()
 }

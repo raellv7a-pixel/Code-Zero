@@ -86,6 +86,12 @@ Rectangle {
     // asynchronous, so navigation latches before changing the current page.
     function navigate(target) {
         var editorSection = hub.editorSectionFor(target);
+        if (target === "hotspot") {
+            hub.connectionSub = target;
+            hub.navigated = true;
+            hub.section = "connections";
+            return;
+        }
         if (editorSection !== "") {
             hub.navigated = true;
             editorHandoff.command = ["qs", "-c", "shell", "ipc", "call",

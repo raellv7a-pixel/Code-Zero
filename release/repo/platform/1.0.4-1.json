@@ -1,0 +1,14 @@
+{
+  "packages": [
+    {"package":"ryoku-desktop", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-7", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-desktop", "description":"Componentes compartilhados de Privacidade e Hotspot e página Conexões da Ryoku."},
+    {"package":"ryoku-desktop-hyprland", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-5", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-desktop-hyprland", "description":"Provedor e módulo de proteção de janelas. Não troca o compositor."},
+    {"package":"ryoku-shell", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-8", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-shell", "description":"Serviço compartilhado de hotspot e detecção de sessões de captura."},
+    {"package":"ryoku-style-x-pilot", "version":"2.33.87-20", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/repo/style-x-pilot", "description":"Privacidade, Modo Streamer, Hotspot e diagnóstico CachyOS no Prism."},
+    {"package":"dnsmasq", "version":"2.93-1", "arch":"x86_64", "role":"dependency", "mode":"required", "description":"DHCP e DNS para compartilhamento IPv4 pelo NetworkManager. O atualizador conserva a versão da distribuição se já instalada."}
+  ],
+  "remove": [],
+  "configuration": [
+    {"id":"special-workspace-script", "kind":"materialize", "required":true, "title":"Aplicar o script de workspaces especiais", "description":"Atualiza a cópia instalada na configuração de usuário que os atalhos chamam. Use a materialização existente após revisar conflitos. A alteração não reinicia o Hyprland nem muda o mapa pessoal de atalhos.", "paths":["hypr/scripts/ryoku-workspace"]},
+    {"id":"window-privacy-module", "kind":"materialize", "required":false, "title":"Disponibilizar a proteção de janelas no Hyprland", "description":"Revise a configuração antes de materializar. Se você mantém uma entrada própria em hyprland.lua, preserve-a e carregue o módulo conforme as notas. O Modo Streamer funciona independentemente.", "paths":["hypr/modules/window_privacy.lua"]}
+  ]
+}

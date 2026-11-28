@@ -1,12 +1,12 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=19
+pkgrel=20
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
 license=('GPL-3.0-or-later' 'LGPL-3.0-only' 'OFL-1.1')
-_shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-7
+_shell_min=1:1.1.1.r6235.g3f4f6ee.czlab-8
 _bridge_revision=
 _public_migration=6c511fa17701f4425fd087e28ef3316854e3e6bf
 case ${RYOKU_STYLE_X_BRIDGE:-0} in
@@ -33,6 +33,9 @@ esac
 depends=("ryoku-shell>=$_shell_min" 'ryoku-shell-recording-profile=1' 'ryoku-hub' 'ryogami' 'hyprland' 'python' 'qt6-imageformats' 'kirigami' 'syntax-highlighting' 'otf-space-grotesk' 'ttf-jetbrains-mono-nerd' 'curl' 'gnupg' 'polkit' 'libnotify')
 if [[ ${RYOKU_STYLE_X_BRIDGE:-0} != 1 ]]; then
     depends+=('pacman' 'libalpm.so')
+fi
+if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 0 ]]; then
+    optdepends=('ufw: CachyOS hotspot firewall diagnostics' 'iptables-nft: supported UFW backend' 'nftables: inspect NetworkManager hotspot NAT' 'networkmanager: managed Wi-Fi hotspot' 'iproute2: inspect hotspot routing')
 fi
 makedepends=('git' 'jq' 'patch' 'rsync' 'unzip' 'gcc' 'pkgconf')
 options=('!strip')
@@ -121,6 +124,13 @@ package() {
         install -m644 "$startdir/"{code_zero_platform,user_config}.py "$pkgdir/usr/lib/code-zero/"
         install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
             "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
+    fi
+    if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 0 ]]; then
+        local firewall="$startdir/../lab-hotspot-firewall"
+        install -Dm755 "$firewall/iris-hotspot-firewall" \
+            "$pkgdir/usr/lib/ryoku/iris-hotspot-firewall" || return 1
+        install -Dm644 "$firewall/org.ryoku.iris.hotspot-firewall.policy" \
+            "$pkgdir/usr/share/polkit-1/actions/org.ryoku.iris.hotspot-firewall.policy" || return 1
     fi
     install -d "$pkgdir/usr/share/code-zero"
     gpg --batch --yes --dearmor --output "$pkgdir/usr/share/code-zero/release.gpg" "$startdir/release-key.asc"

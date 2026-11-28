@@ -1,0 +1,10 @@
+## Privacidade, Modo Streamer e Hotspot
+
+- Em **Prism → Privacidade**, escolha separadamente os aplicativos cujas janelas ficam protegidas em capturas compatíveis e aqueles cujas notificações o **Modo Streamer** oculta. Use o controle rápido para ativar manualmente. No automático, o escudo da Ilha permanece ativo até o fim da última sessão de captura detectada. A proteção não cobre todos os métodos de captura.
+- Em **Prism → Conexões → Hotspot**, configure nome, senha, QR Code e inicialização no boot. Ryoku e Style X usam o mesmo perfil persistente do NetworkManager. Opções de rádio e clientes dependem do adaptador e do driver.
+- **Corrigir Hotspot Wi-Fi no CachyOS** diagnostica o cenário suportado do UFW. Nenhuma regra muda na instalação, no boot ou só por diagnosticar. Aplicação e reversão exigem ação explícita e autorização administrativa. A correção é temporária, restrita ao hotspot e deve ser revertida antes de trocar sua interface ou encerrar o hotspot.
+
+## Depois de instalar
+
+- Reinicie a Shell pelo Prism. Para a proteção de janelas, revise e atualize a configuração do Hyprland pelo fluxo de materialização da Ryoku; se mantém um `hyprland.lua` próprio, preserve-o e adicione `require("modules.window_privacy")` antes do módulo `user`. Recarregue o Hyprland. O recurso requer Hyprland 0.57.2 ou posterior e não está disponível no Umbriel.
+- A configuração de privacidade e o Modo Streamer foram exercitados no Lab com `grim` e o portal Wayland/PipeWire. OBS, reboot do hotspot, clientes físicos e autenticação/aplicação/reversão do firewall real ainda aguardam homologação. Esta é uma pré-versão assinada para testes em máquina.

@@ -71,6 +71,7 @@ var chapters = [
     {
         title: "Session & security",
         pages: [
+            { id: "privacy", name: "Privacy", subtitle: "Choose what stays private during screen sharing and recording.", glyph: "shield", tint: "indigo" },
             { id: "lock", name: "Lock", subtitle: "Configure and preview the lock screen." },
             { id: "login", name: "Login", subtitle: "Choose the look of the screen where you sign in." },
             { id: "session", name: "Session", subtitle: "Manage autostart programs and environment variables.", tint: "indigo" },
@@ -123,6 +124,8 @@ var captureGroups = [
 ];
 var playerGroups = ["Media Center"];
 var notificationGroups = ["Adaptive Notifications", "Banners", "Do Not Disturb", "Sound", "Apps"];
+var networkGroups = ["Wi-Fi", "Hotspot", "Ethernet", "Bluetooth", "VPN", "DNS", "Phone"];
+var privacyGroups = ["Streamer Mode", "Window protection"];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -155,7 +158,8 @@ function legacyGroups(page, group) {
 
 function groupOrder(page, group) {
     const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups
-        : page === "player" ? playerGroups : page === "notifications" ? notificationGroups : [];
+        : page === "player" ? playerGroups : page === "notifications" ? notificationGroups
+        : page === "connections" ? networkGroups : page === "privacy" ? privacyGroups : [];
     const index = groups.indexOf(group);
     return index < 0 ? groups.length : index;
 }

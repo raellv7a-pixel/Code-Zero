@@ -5,6 +5,7 @@ import Quickshell
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.services
+import qs.ryokuPort
 import qs.modules.iris.components
 import qs.modules.iris.style
 import "Presentation.js" as Presentation
@@ -44,13 +45,21 @@ Item {
             const key = Notifications.appKey(n)
             if (!key || seen.has(key)) continue
             seen.add(key)
-            apps.push({key, name: String(n.appName ?? ""), icon: String(n.appIcon ?? ""), entry: String(n.desktopEntry ?? "")})
+            apps.push({key, streamerKey: n.streamerKey, name: String(n.appName ?? ""), icon: String(n.appIcon ?? ""), entry: String(n.desktopEntry ?? "")})
         }
         return apps
     }
     property int nextApp: 0
     property var targetApp: null
     property var displayedApp: null
+    readonly property bool privateIcon: !!root.displayedApp && IrisStreamer.privateKey(root.displayedApp.streamerKey)
+    onPrivateIconChanged: if (privateIcon) {
+        swap.stop()
+        root.targetApp = null
+        root.displayedApp = null
+        mark.opacity = 1
+        mark.scale = 1
+    }
     function select(app: var): void {
         root.targetApp = app
         if (root.presented && IrisStyle.duration(160) > 0) swap.restart()
