@@ -1,6 +1,10 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X puts quick controls and the overview in the same Island.** Switch
+  from the rounded side rail using mouse or keyboard; only the overview shows
+  the widget shortcuts. Choose the opening page in Prism; activity indicators
+  still open their own pages. The independent bubble keeps its saved position.
 - **PolicyKit distinguishes cancelling from failing authentication.** Prism
   shows that the update was cancelled when the user dismisses its prompt.
 - **The dock auto-hides over a visible special workspace on its own output.**

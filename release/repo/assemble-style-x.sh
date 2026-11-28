@@ -104,6 +104,8 @@ patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/vitals.patch" > /dev
   fail 'could not apply the Style-X Vitals port'
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/weather.patch" > /dev/null ||
   fail 'could not apply the Style-X Weather port'
+install -m 644 -- "$port/IslandDestinationRail.qml" "$payload/modules/iris/bar/island/"
+printf '%s\n' 'IslandDestinationRail 1.0 IslandDestinationRail.qml' >> "$payload/modules/iris/bar/island/qmldir"
 install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" "$payload/scripts/detect_sensors.py"
 
 # Keep stock services for private compositor APIs. Neutral Style-X surfaces
@@ -741,6 +743,9 @@ patch("style/IrisWashi.qml", [
             "sh", root.cacheDir, Quickshell.shellPath("ryokuPort/bin/inir-accel"), root.requestJson, root.cachePath]'''),
 ], port_import=False)
 patch("settings/IrisThemes.qml", [
+    ('''    readonly property var excludedPaths: ["iris.bar.position", "iris.dock.launcher", "iris.appearance.surfaces.cards.header",''',
+     '''    readonly property var excludedPaths: ["iris.bar.position", "iris.bar.openingPage", "iris.controlCenter.opens",
+        "iris.dock.launcher", "iris.appearance.surfaces.cards.header",'''),
     ('''        { path: "iris.appearance.preset", fallback: "iris" },''',
      '''        { path: "iris.appearance.preset", fallback: "iris" },
         { path: "iris.appearance.theme.rim", fallback: true },
@@ -1991,6 +1996,514 @@ patch("services/Notepad.qml", [
     ('root.tabs = [{ title: "Note 1", text: content || "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: content || "" }]'),
     ('root.tabs = [{ title: "Note 1", text: "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: "" }]'),
 ], root=payload, port_import=False)
+
+# The same Control Center can live in the Island or keep its independent
+# presentation. Only its host decides how to open, scroll and dismiss it.
+patch("bar/IrisIsland.qml", [
+    ('''    // Where a tap on the Island goes: what it shows, who is using the mic or screen, else the desktop page.
+    readonly property string tapPage: IrisStyle.cluster
+        ? (root.islandActivity.length > 0 || root.privacyLive ? "activity" : "desktop") : root.pageFor(root.primary)''',
+     '''    readonly property bool controlsAvailable: Config.options?.iris?.modules?.controlCenter ?? true
+    readonly property string openingPage: root.controlsAvailable && root.options?.openingPage === "controls" ? "controls" : "desktop"
+    readonly property string compactActivity: ["media", "record", "timer", "task", "mic", "camera"].includes(root.compactMode)
+        ? root.compactMode : ""
+    readonly property Item compactActivityMark: root.vertical ? compactColumn.activityMark
+        : root.compactActivity === "media" ? wingCover
+        : root.faceTakes ? null
+        : ({ record: recordMark, timer: root.nothingLook ? timerDot : timerRing, task: taskMark,
+            mic: micMark, camera: cameraMark })[root.compactActivity] ?? null
+    readonly property Item compactPrivacyMark: root.vertical ? compactColumn.privacyMark
+        : root.faceTakes ? null : ({ idle: idlePrivacy, clock: clockPrivacy, record: recordPrivacy,
+            timer: timerPrivacy, task: taskPrivacy })[root.compactMode] ?? null
+    function hitMark(mark: Item, x: real, y: real): bool {
+        if (!mark?.visible || mark.width < 1 || mark.height < 1) return false
+        const p = mark.mapFromItem(compactPress, x, y)
+        const pad = 5 * root.d
+        return p.x >= -pad && p.x < mark.width + pad && p.y >= -pad && p.y < mark.height + pad
+    }'''),
+    ('''        const requested = root.page.length > 0 ? root.page : root.pageFor(root.primary)
+        if (requested === "media" && !root.hasMedia) return root.pageFor(root.primary)
+        if (requested === "activity" && !root.hasSystemActivity) return root.pageFor(root.primary)''',
+     '''        const requested = root.page || root.openingPage
+        if (requested === "media" && !root.hasMedia || requested === "activity" && !root.hasSystemActivity
+                || requested === "controls" && !root.controlsAvailable) return root.openingPage'''),
+    ('''        const visible = root.navItems.filter(kind => root.navAvailable(kind))''',
+     '''        const visible = root.navItems.filter(kind => !root.destinations.some(destination => destination.page === kind) && root.navAvailable(kind))'''),
+    ('''        if (kind === "controls") return root.controlsInIsland ? "controls" : ""''',
+     '''        if (kind === "controls") return root.controlsAvailable ? "controls" : ""'''),
+    ('''    readonly property var pageCycle: root.navEntries.filter(entry => (entry.page ?? "").length > 0).map(entry => entry.page)''',
+     '''    readonly property var destinations: [
+        { page: "desktop", label: "Overview", glyph: "space_dashboard", widgets: true },
+        { page: "controls", label: "Quick controls", glyph: "tune", enabled: root.controlsAvailable }
+    ].filter(destination => destination.enabled !== false)
+    readonly property int destinationIndex: Math.max(0, root.destinations.findIndex(destination => destination.page === root.effectivePage))
+    readonly property bool widgetNavVisible: root.destinations[root.destinationIndex].widgets === true
+    readonly property var pageCycle: {
+        const ordered = root.navItems.map(kind => root.navAvailable(kind) ? root.navPageOf(kind) : "").filter(Boolean)
+        return ordered.concat(root.destinations.map(destination => destination.page).filter(page => !ordered.includes(page)))
+    }'''),
+    ('''        if (kind === "controls") {
+            if (!root.controlsInIsland) root.openControlCenterFrom(chassis)
+            else if (root.focusedOutput) GlobalStates.controlPanelOpen = true
+            return
+        }
+        if (page.length > 0) { root.page = page; root.pinned = true; return }''',
+     '''        if (page.length > 0) { root.selectPage(page); return }'''),
+    ('''        if (next === "controls" && root.focusedOutput) GlobalStates.controlPanelOpen = true
+        else root.page = next
+        root.pinned = true''', '''        root.selectPage(next)'''),
+    ('''    function openPage(nextPage: string, pin: bool, origin): void {''',
+     '''    function selectPage(nextPage: string): void {
+        root.page = nextPage
+        root.pinned = true
+        root.syncControlToggle()
+    }
+    function syncControlToggle(): void {
+        if (root.page === "controls" && root.controlsInIsland && root.focusedOutput && IrisState.morphOwner !== "stage")
+            GlobalStates.controlPanelOpen = true
+    }
+    function openPage(nextPage: string, pin: bool, origin): void {'''),
+    ('''        root.expanded = true
+    }
+    property real pageOriginX''',
+     '''        root.expanded = true
+        if (pin) root.syncControlToggle()
+    }
+    property real pageOriginX'''),
+    ('''    readonly property bool controlsInIsland: !IrisDesign.has("controlCenter") && String(Config.options?.iris?.controlCenter?.opens ?? "island") === "island"''',
+     '''    readonly property bool controlsInIsland: root.controlsAvailable && !IrisDesign.has("controlCenter")
+        && String(Config.options?.iris?.controlCenter?.opens ?? "island") === "island"'''),
+    ('''        if (root.controlsInIsland) {
+            root.openPage("controls", true, part ?? null)
+            if (root.focusedOutput) GlobalStates.controlPanelOpen = true
+            return
+        }''',
+     '''        if (!root.controlsAvailable) return
+        if (root.controlsInIsland) {
+            root.openPage("controls", true, part ?? null)
+            return
+        }'''),
+    ('''    readonly property string trailingKind: root.trailing === "notifications" && (Notifications.list?.length ?? 0) === 0 ? "none" : root.trailing''',
+     '''    // Keep a dragged or explicitly placed bubble, including its saved coordinates.
+    readonly property string trailingKind: root.trailing === "controls" && (!root.controlsAvailable
+        || root.controlsInIsland && (Config.options?.iris?.bubbles?.right?.place ?? "island") === "island")
+        || root.trailing === "notifications" && (Notifications.list?.length ?? 0) === 0 ? "none" : root.trailing'''),
+    ('''        if (!root.expanded && root.page === "controls" && root.focusedOutput && IrisState.morphOwner !== "stage")''',
+     '''        if (!root.expanded && root.page === "controls" && root.controlsInIsland && root.focusedOutput && IrisState.morphOwner !== "stage")'''),
+    ('''            if (root.tapPage === "desktop") root.openPage("desktop", false, null)''',
+     '''            // Keep the compact indicators clickable while an activity is live.
+            if (root.compactActivity.length === 0 && !root.privacyLive) root.openPage(root.openingPage, false, null)'''),
+    ('''    function activatePiece(kind: string, part): void {
+        if (IrisPieces.act''',
+     '''    function activatePiece(kind: string, part): void {
+        if (kind === "controls" && root.controlsInIsland) { root.openControlCenterFrom(part); return }
+        if (IrisPieces.act'''),
+    ('''                PrivacyMarks { Layout.alignment: Qt.AlignVCenter; spelled: true }
+            }
+
+            CompactRow {
+                id: recordRow''',
+     '''                PrivacyMarks { id: idlePrivacy; Layout.alignment: Qt.AlignVCenter; spelled: true }
+            }
+
+            CompactRow {
+                id: recordRow'''),
+    ('''                RecordDot { Layout.alignment: Qt.AlignVCenter; color: root.nothingLook ? IrisStyle.signal : IrisStyle.danger }''',
+     '''                RecordDot { id: recordMark; Layout.alignment: Qt.AlignVCenter; color: root.nothingLook ? IrisStyle.signal : IrisStyle.danger }'''),
+    ('''                PrivacyMarks { Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            CompactRow {
+                id: timerRow''',
+     '''                PrivacyMarks { id: recordPrivacy; Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            CompactRow {
+                id: timerRow'''),
+    ('''                // Apple's timer: a ring that empties as the time runs, the pause bars inside it once paused.
+                Item {
+                    visible: !root.nothingLook''',
+     '''                // Apple's timer: a ring that empties as the time runs, the pause bars inside it once paused.
+                Item {
+                    id: timerRing
+                    visible: !root.nothingLook'''),
+    ('''                Item {
+                    visible: root.nothingLook
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: Math.round(16 * root.d)''',
+     '''                Item {
+                    id: timerDot
+                    visible: root.nothingLook
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: Math.round(16 * root.d)'''),
+    ('''                PrivacyMarks { Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            CompactRow {
+                id: taskRow''',
+     '''                PrivacyMarks { id: timerPrivacy; Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            CompactRow {
+                id: taskRow'''),
+    ('''                readonly property real progress: Number(root.task?.progress ?? -1)
+                Glyph {''', '''                readonly property real progress: Number(root.task?.progress ?? -1)
+                Glyph {
+                    id: taskMark'''),
+    ('''                PrivacyMarks { Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            // A call:''',
+     '''                PrivacyMarks { id: taskPrivacy; Layout.alignment: Qt.AlignVCenter; spelled: false }
+            }
+
+            // A call:'''),
+    ('''                mode: "mic"
+                Glyph {''', '''                mode: "mic"
+                Glyph {
+                    id: micMark'''),
+    ('''                mode: "camera"
+                Rectangle {''', '''                mode: "camera"
+                Rectangle {
+                    id: cameraMark'''),
+    ('''                PrivacyMarks { Layout.alignment: Qt.AlignVCenter; spelled: true }
+''', '''                PrivacyMarks { id: clockPrivacy; Layout.alignment: Qt.AlignVCenter; spelled: true }
+'''),
+    ('''                pressAndHoldInterval: 380
+                QtObject {
+                    id: islandGrip''', '''                pressAndHoldInterval: 380
+                Glyph {
+                    id: designActivityMark
+                    visible: compactPress.enabled && !root.expanded && !root.vertical && root.faceTakes
+                        && root.compactActivity.length > 0 && !root.compactActivityMark
+                    x: Math.round(7 * root.d)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ({ mic: "mic", camera: "videocam", record: "fiber_manual_record", timer: root.timerGlyph,
+                        task: String(root.task?.glyph ?? "bolt") })[root.compactActivity] ?? ""
+                    iconSize: Math.round(12 * root.d)
+                    color: IrisStyle.text
+                }
+                QtObject {
+                    id: islandGrip'''),
+    ('''                        root.openPage(root.tapPage, true, null)''',
+     '''                        const privacy = root.privacyLive && root.hitMark(root.compactPrivacyMark, mouse.x, mouse.y)
+                        const activity = root.compactActivity.length > 0
+                            && root.hitMark(root.compactActivityMark ?? designActivityMark, mouse.x, mouse.y)
+                        root.openPage(privacy ? "activity" : activity ? root.pageFor(root.compactActivity) : root.openingPage, true, null)'''),
+    ('''    readonly property real expandedWidth: Math.min(root.expandedRoom, Math.max(root.pageBodyWidth, root.navWidth + 2 * root.padding))''',
+     '''    readonly property real expandedWidth: Math.min(
+        Math.max(0, root.expandedRoom - (root.destinations.length > 1 ? destinationRail.implicitWidth - destinationRail.overlap : 0)),
+        Math.max(root.pageBodyWidth, root.widgetNavVisible ? root.navWidth + 2 * root.padding : 0))'''),
+    ('''        compactColumn.y, compactColumn.height].join()''',
+     '''        compactColumn.y, compactColumn.height, destinationRail.x, destinationRail.y,
+        destinationRail.width, destinationRail.height, destinationRail.visible].join()'''),
+    ('''        if (badgePill.visible) {
+            const at = badgePill.mapToItem''',
+     '''        if (destinationRail.visible) {
+            const at = destinationRail.mapToItem(root.QsWindow.window?.contentItem, 0, 0)
+            out.push({ x: at.x, y: at.y, width: destinationRail.width, height: destinationRail.height,
+                radius: destinationRail.width / 2, paints: true, id: "islandDestinations",
+                fuse: Math.min(IrisStyle.fuseDeep, Math.round(25 * root.d)), joins: "islandPage" })
+        }
+        if (badgePill.visible) {
+            const at = badgePill.mapToItem'''),
+    ('''        || leftSatellite.hovered || rightSatellite.hovered || auxiliarySatellite.hovered''',
+     '''        || destinationHover.hovered || leftSatellite.hovered || rightSatellite.hovered || auxiliarySatellite.hovered'''),
+    ('''        readonly property real targetWidth: root.extensionRole === "page" ? root.expandedWidth
+            : extension.carded ? root.noticeWidth : Math.round(320 * root.d)
+        readonly property real targetHeight: root.extensionRole === "page"
+            ? (details.item?.implicitHeight ?? 0) + root.padding * 2
+            : extension.carded ? root.noticeHeight : root.compactHeight''',
+     '''        readonly property real targetWidth: root.extensionRole === "page" ? extensionWidth.value
+            : extension.carded ? root.noticeWidth : Math.round(320 * root.d)
+        readonly property real targetHeight: root.extensionRole === "page" ? extensionHeight.value
+            : extension.carded ? root.noticeHeight : root.compactHeight
+        IrisSpring {
+            id: extensionWidth
+            surface: "island"; intent: "move"; epsilon: 0.25
+            to: root.expandedWidth
+            animate: extension.anchoredShape && extension.presentation > 0.01
+        }
+        IrisSpring {
+            id: extensionHeight
+            surface: "island"; intent: "move"; epsilon: 0.25
+            to: chassis.openHeightLive
+            animate: extension.anchoredShape && extension.presentation > 0.01
+        }'''),
+    ('''    ClippingRectangle {
+        id: extension''',
+     '''    readonly property Item destinationHitItem: destinationRail.visible && destinationRail.enabled ? destinationRail : null
+
+    IslandDestinationRail {
+        id: destinationRail
+        z: 1
+        destinations: root.destinations
+        currentIndex: root.destinationIndex
+        mirrored: root.rightEdge || root.cornerSide === "right"
+        readonly property real projection: (width - overlap) * IrisStyle.ramp(details.presentation, 0.52, 0.43)
+        width: implicitWidth
+        height: implicitHeight
+        x: mirrored ? extension.x - projection : extension.x + extension.width - width + projection
+        // Measure the visible panel, not the clip's extra overlap into the frame.
+        readonly property real pageBleed: extension.anchoredShape && !root.vertical ? root.grownInset : 0
+        readonly property real panelTop: extension.anchoredShape
+            ? extension.y + (root.bottomEdge ? 0 : pageBleed) : chassis.y + chassis.topInset
+        readonly property real panelHeight: extension.anchoredShape || root.vertical
+            ? extension.height - pageBleed : chassis.bodyHeight
+        y: Math.round(panelTop + (panelHeight - height) / 2)
+        opacity: IrisStyle.ramp(details.presentation, 0.68, 0.27)
+        visible: destinations.length > 1 && details.active && root.extensionRole === "page" && opacity > 0
+            && extension.height > height + 2 * inset && extension.width > width
+        enabled: root.expanded && opacity > 0.85
+        onActivated: page => root.selectPage(page)
+        HoverHandler { id: destinationHover }
+    }
+
+    ClippingRectangle {
+        id: extension'''),
+    ('''                        Loader {
+                            id: controlsLoader
+                            // Built once at idle (or on first use) and kept: building it on every open was the
+                            // Control Center's whole opening cost.
+                            property bool kept: false
+                            property Timer warm: Timer {
+                                running: GlobalStates.deferredPanelsReady && root.focusedOutput && !controlsLoader.kept
+                                interval: 4000
+                                onTriggered: controlsLoader.kept = true
+                            }
+                            onLoaded: controlsLoader.kept = true
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: item?.implicitHeight ?? 0
+                            active: controlsPage.resident || controlsLoader.kept
+                            asynchronous: !controlsPage.current
+                            visible: active
+                            sourceComponent: IrisQuickPanel { width: controlsLoader.width; targetScreen: root.targetScreen; bodyRadius: chassis.openRadius; bodyInset: root.padding }
+                        }''',
+     '''                        Flickable {
+                            id: controlsScroll
+                            Layout.fillWidth: true
+                            // A short output still exposes the entire editor and its notifications.
+                            readonly property string output: root.targetScreen?.name ?? ""
+                            Layout.preferredHeight: Math.min(contentHeight, Math.max(0, (root.targetScreen?.height ?? 720)
+                                - IrisFrame.safeInset("top", output) - IrisFrame.safeInset("bottom", output) - 2 * root.padding
+                                - root.compactHeight))
+                            contentHeight: controlsLoader.item?.implicitHeight ?? 0
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: contentHeight > height + 1
+                            clip: interactive
+                            Loader {
+                                id: controlsLoader
+                                property bool kept: false
+                                property Timer warm: Timer {
+                                    running: root.controlsAvailable && GlobalStates.deferredPanelsReady
+                                        && root.focusedOutput && !controlsLoader.kept
+                                    interval: 4000
+                                    onTriggered: controlsLoader.kept = true
+                                }
+                                onLoaded: controlsLoader.kept = true
+                                width: controlsScroll.width
+                                height: item?.implicitHeight ?? 0
+                                active: root.controlsAvailable && (controlsPage.resident || controlsLoader.kept)
+                                asynchronous: !controlsPage.current
+                                sourceComponent: IrisQuickPanel {
+                                    targetScreen: root.targetScreen
+                                    bodyRadius: chassis.openRadius
+                                    bodyInset: root.padding
+                                    acceptsPickerRequests: controlsPage.current && root.expanded && root.focusedOutput
+                                        && !(GlobalStates.controlPanelOpen && (!root.controlsInIsland || IrisState.morphOwner === "stage"))
+                                    onDismiss: root.expanded = false
+                                }
+                            }
+                        }'''),
+    ('''                    active: root.navUrl.length > 0
+                    visible: designNav.active''',
+     '''                    active: root.navUrl.length > 0 && root.widgetNavVisible
+                    visible: designNav.active'''),
+    ('''                    visible: root.navUrl.length === 0''',
+     '''                    visible: root.navUrl.length === 0 && root.widgetNavVisible'''),
+], port_import=False)
+patch("bar/IrisBar.qml", [
+    ('''                    enabled: barWindow.expanded
+                    onActivated: islandLoader.item.expanded = false''',
+     '''                    enabled: barWindow.expanded && !(controlCentreLoader.item?.morphOpen ?? false)
+                    onActivated: islandLoader.item.expanded = false'''),
+    ('''if ([extensionInput, menuStartInput, menuEndInput].some(item => inside(item, mouse.x, mouse.y))) return''',
+     '''if ([extensionInput, destinationInput, menuStartInput, menuEndInput].some(item => inside(item, mouse.x, mouse.y))) return'''),
+    ('''                    Region { item: extensionInput }''',
+     '''                    Region { item: extensionInput }
+                    Region { item: destinationInput }'''),
+    ('''                Item {
+                    id: menuStartInput''',
+     '''                Item {
+                    id: destinationInput
+                    readonly property Item rail: islandLoader.item?.destinationHitItem ?? null
+                    x: islandLoader.x + (rail?.x ?? 0)
+                    y: islandLoader.y + (rail?.y ?? 0)
+                    width: rail?.width ?? 0
+                    height: rail?.height ?? 0
+                }
+                Item {
+                    id: menuStartInput'''),
+], port_import=False)
+patch("bar/island/IslandCompactColumn.qml", [
+    ('''        timer: timerStack, task: taskStack, edit: editStack })[column.mode] ?? clockStack''',
+     '''        timer: timerStack, task: taskStack, mic: privacyStack, camera: privacyStack, edit: editStack })[column.mode] ?? clockStack
+    readonly property Item activityMark: ({ media: mediaMark, record: recordMark, timer: timerMark,
+        task: taskMark, mic: privacyIcon, camera: privacyIcon })[column.mode] ?? null
+    readonly property Item privacyMark: ({ idle: clockPrivacy, clock: clockPrivacy, record: recordPrivacy,
+        timer: timerPrivacy, task: taskPrivacy })[column.mode] ?? null'''),
+    ('''        PrivacyMarks { anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: mediaStack''', '''        PrivacyMarks { id: clockPrivacy; anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: mediaStack'''),
+    ('''        IrisArtwork {
+            anchors.horizontalCenter''', '''        IrisArtwork {
+            id: mediaMark
+            anchors.horizontalCenter'''),
+    ('''        RecordDot { anchors.horizontalCenter''', '''        RecordDot { id: recordMark; anchors.horizontalCenter'''),
+    ('''        PrivacyMarks { anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: timerStack''', '''        PrivacyMarks { id: recordPrivacy; anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: timerStack'''),
+    ('''        modes: "timer"
+        Glyph {''', '''        modes: "timer"
+        Glyph {
+            id: timerMark'''),
+    ('''        PrivacyMarks { anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: taskStack''', '''        PrivacyMarks { id: timerPrivacy; anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: taskStack'''),
+    ('''        modes: "task"
+        Glyph {''', '''        modes: "task"
+        Glyph {
+            id: taskMark'''),
+    ('''        PrivacyMarks { anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: editStack''', '''        PrivacyMarks { id: taskPrivacy; anchors.horizontalCenter: parent.horizontalCenter; spelled: false; quietToo: true }
+    }
+
+    Stack {
+        id: privacyStack
+        modes: "mic camera"
+        Glyph {
+            id: privacyIcon
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: column.mode === "camera" ? "videocam" : "mic"
+            iconSize: Math.round(17 * column.d)
+            color: IrisStyle.identity.green
+        }
+        Figure {
+            text: column.island.micElapsed
+            visible: column.island.micLive
+            color: IrisStyle.identity.green
+        }
+    }
+
+    Stack {
+        id: editStack'''),
+], port_import=False)
+patch("control/IrisQuickPanel.qml", [
+    ('''    readonly property bool editing: IrisState.controlEdit''',
+     '''    signal dismiss()
+    property bool acceptsPickerRequests: true
+    readonly property bool editing: IrisState.controlEdit'''),
+    ('''                removeZone: library''',
+     '''                removeZone: library
+                acceptsPickerRequests: root.acceptsPickerRequests
+                onDismiss: root.dismiss()'''),
+    ('''visible: root.picker === "network" }''',
+     '''visible: root.picker === "network"; onDismiss: root.dismiss() }'''),
+    ('''                    onClicked: {
+                        GlobalStates.controlPanelOpen = false
+                        const p = settingsButton.mapToItem(null, 0, 0)''',
+     '''                    onClicked: {
+                        const p = settingsButton.mapToItem(null, 0, 0)'''),
+    ('''                        IrisState.morphOwner = "control"
+                        GlobalStates.openSettings()''',
+     '''                        IrisState.morphOwner = "control"
+                        root.dismiss()
+                        GlobalStates.openSettings()'''),
+    ('''                        GlobalStates.controlPanelOpen = false
+                        Quickshell.execDetached''', '''                        root.dismiss()
+                        Quickshell.execDetached'''),
+    ('''onClicked: { GlobalStates.controlPanelOpen = false; GlobalStates.sessionOpen = true }''',
+     '''onClicked: { root.dismiss(); GlobalStates.sessionOpen = true }'''),
+], port_import=False)
+patch("control/IrisControlCenter.qml", [
+    ('''    Shortcut { sequence: "Escape"; onActivated: GlobalStates.controlPanelOpen = false }''',
+     '''    Shortcut { sequence: "Escape"; enabled: root.morphOpen; onActivated: GlobalStates.controlPanelOpen = false }'''),
+    ('''                sourceComponent: IrisQuickPanel { targetScreen: root.screenData; bodyRadius: root.baseRadius; bodyInset: root.contentPadding }''',
+     '''                sourceComponent: IrisQuickPanel {
+                    targetScreen: root.screenData
+                    bodyRadius: root.baseRadius
+                    bodyInset: root.contentPadding
+                    acceptsPickerRequests: root.morphOpen
+                    onDismiss: GlobalStates.controlPanelOpen = false
+                }'''),
+], port_import=False)
+patch("control/IrisControlGrid.qml", [
+    ('''    property string picker: ""
+    function takePickerRequest(): void {
+        const wanted''', '''    signal dismiss()
+    property string picker: ""
+    property bool acceptsPickerRequests: true
+    onAcceptsPickerRequestsChanged: if (acceptsPickerRequests) takePickerRequest()
+    function takePickerRequest(): void {
+        if (!root.acceptsPickerRequests) return
+        const wanted'''),
+    ('''                RecorderStatus.toggle()
+                if (!ctl.recording) GlobalStates.controlPanelOpen = false''',
+     '''                if (!ctl.recording) root.dismiss()
+                RecorderStatus.toggle()'''),
+    ('''if (ctl.moduleId === "snip" || ctl.moduleId === "colorPicker") GlobalStates.controlPanelOpen = false''',
+     '''if (ctl.moduleId === "snip" || ctl.moduleId === "colorPicker") root.dismiss()'''),
+], port_import=False)
+patch("components/IrisNetworkList.qml", [
+    ('''    // Its rows' corner:''', '''    signal dismiss()
+    // Its rows' corner:'''),
+    ('''                    Network.openPublicWifiPortal()
+                    GlobalStates.controlPanelOpen = false''',
+     '''                    Network.openPublicWifiPortal()
+                    root.dismiss()'''),
+    ('''            AppLauncher.launchNetworkSettings(Network.ethernet)
+            GlobalStates.controlPanelOpen = false''',
+     '''            AppLauncher.launchNetworkSettings(Network.ethernet)
+            root.dismiss()'''),
+], port_import=False)
+patch("stage/IrisCardContent.qml", [
+    ('''            IrisNetworkList {''', '''            IrisNetworkList {
+                onDismiss: GlobalStates.controlPanelOpen = false'''),
+], port_import=False)
+patch("IrisConfigSchema.qml", [
+    ('        property int pageWidth: 440\n',
+     '        property string openingPage: "desktop"\n        property int pageWidth: 440\n'),
+], port_import=False)
+patch("settings/IrisOptions.qml", [
+    ('''        { target: "island", group: "Pages", label: "Page width"''',
+     '''        { target: "island", group: "Pages", label: "Opening page", description: "Choose the page opened by clicking the Island. Activity indicators still open their own pages.", path: "iris.bar.openingPage", kind: "choice", fallback: "desktop", showIf: () => Config.options?.iris?.modules?.controlCenter ?? true, choices: [{label:"Overview",value:"desktop",glyph:"space_dashboard"},{label:"Quick controls",value:"controls",glyph:"tune"}] },
+        { target: "island", group: "Pages", label: "Page width"'''),
+    ('''What the open Island's navigation row offers, in the order you switch them on. Pages come first; scroll over the row, or swipe sideways anywhere on the open Island, to move between them.''',
+     '''Arrange the widget row and the order of pages when scrolling or swiping. Use the side icons for Overview and Quick controls.'''),
+    ('''The Island itself becomes the Control Center, or a panel hangs from it.''',
+     '''Quick controls stay in the Island. Choose A panel to also use the independent controls bubble and open its own panel from shortcuts.'''),
+], port_import=False)
 
 # One lookup for both original and ported Style-X labels; the shared Ryoku
 # catalog remains the fallback for strings common to other surfaces.

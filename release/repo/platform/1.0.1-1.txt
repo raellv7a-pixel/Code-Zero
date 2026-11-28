@@ -1,0 +1,8 @@
+## Nova Ilha da Style X
+
+- Alterne entre **Visão geral** e **Controles rápidos** pelos ícones laterais. Os botões ficam centralizados no painel em ambas as páginas e acompanham o redimensionamento animado. Passe o ponteiro para ver o nome ou use Tab, setas e Enter/Espaço.
+- A **Visão geral** mantém os atalhos dos widgets. Os **Controles rápidos** usam a Central de Controle existente, com seus layouts, notificações e editor, sem a fileira de widgets.
+- Escolha a **Página inicial** em **Prism → Área de trabalho e painéis → Ilha → Páginas**. Clicar no corpo da Ilha respeita a preferência mesmo com atividades em andamento. Os indicadores continuam abrindo suas próprias páginas.
+- A bolha de controles independente continua disponível no editor da Central de Controle, em **Painel → Abre como → Um painel**, com arraste e posição salvos.
+
+Para quem já está na plataforma `1.0.0-1`, o único pacote novo é `ryoku-style-x-pilot 2.33.87-16`. O lote também inclui os pacotes assinados da plataforma anterior para quem chegar direto pela ponte `2.33.87-14`. Não há nova migração de preferências da Ilha. A aplicação do script de workspaces especiais continua disponível para quem ainda não concluiu aquela migração.
