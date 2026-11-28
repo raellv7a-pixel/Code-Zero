@@ -2316,10 +2316,25 @@ patch("bar/IrisIsland.qml", [
         Math.max(root.pageBodyWidth, root.widgetNavVisible ? root.navWidth + 2 * root.padding : 0))'''),
     ('''        compactColumn.y, compactColumn.height].join()''',
      '''        compactColumn.y, compactColumn.height, destinationRail.x, destinationRail.y,
-        destinationRail.width, destinationRail.height, destinationRail.visible].join()'''),
+        destinationRail.width, destinationRail.height, destinationRail.visible, destinationRail.shoulderReach].join()'''),
+    ('''        if (!root.clearStrip && !root.pods) out.push({ x: spanX - (root.cornerSide === "left" ? pastSide : 0),
+            y: root.menubar && root.bottomEdge ? body.y + body.height - strip : body.y,
+            width: spanW + pastSide, height: strip,''',
+     '''        const inlineReach = extension.anchoredShape ? 0 : destinationRail.shoulderReach
+        if (!root.clearStrip && !root.pods) out.push({ x: spanX - (root.cornerSide === "left" ? pastSide : 0)
+                - (destinationRail.mirrored ? inlineReach : 0),
+            y: root.menubar && root.bottomEdge ? body.y + body.height - strip : body.y,
+            width: spanW + pastSide + inlineReach, height: strip,'''),
+    ('''            out.push({ x: page.x - (root.vertical && !root.rightEdge ? sink : 0), y: page.y - (!root.vertical && !root.bottomEdge ? sink : 0),
+                width: extension.width + (root.vertical ? sink : 0), height: extension.height + (root.vertical ? 0 : sink),''',
+     '''            // The horizontal rail shares the page's shoulder instead of fusing a second rounded body into it.
+            const railReach = destinationRail.shoulderReach
+            out.push({ x: page.x - (root.vertical && !root.rightEdge ? sink : 0) - (destinationRail.mirrored ? railReach : 0),
+                y: page.y - (!root.vertical && !root.bottomEdge ? sink : 0),
+                width: extension.width + (root.vertical ? sink : 0) + railReach, height: extension.height + (root.vertical ? 0 : sink),'''),
     ('''        if (badgePill.visible) {
             const at = badgePill.mapToItem''',
-     '''        if (destinationRail.visible) {
+     '''        if (root.vertical && destinationRail.visible) {
             const at = destinationRail.mapToItem(root.QsWindow.window?.contentItem, 0, 0)
             out.push({ x: at.x, y: at.y, width: destinationRail.width, height: destinationRail.height,
                 radius: destinationRail.width / 2, paints: true, id: "islandDestinations",
@@ -2361,6 +2376,7 @@ patch("bar/IrisIsland.qml", [
         currentIndex: root.destinationIndex
         mirrored: root.rightEdge || root.cornerSide === "right"
         readonly property real projection: (width - overlap) * IrisStyle.ramp(details.presentation, 0.52, 0.43)
+        readonly property real shoulderReach: visible && !root.vertical ? projection : 0
         width: implicitWidth
         height: implicitHeight
         x: mirrored ? extension.x - projection : extension.x + extension.width - width + projection
@@ -2670,7 +2686,41 @@ patch("services/LyricsService.qml", [
             return;
         }
         if (!snapshot.localFile && (!snapshot.title || !snapshot.artist)) {'''),
-    ('''        if (!Network.online) {''', '''        if (!snapshot.localFile && !Network.online) {'''),
+    ('''        if (!Network.online) {
+            root._pendingRequest = null;
+            root._latestTrackKey = "";
+            root._publishFailure(requestId, "offline");
+            return;
+        }
+
+''', ""),
+    ('''    Connections {
+        target: Network
+        function onOnlineChanged() {
+            if (Network.online && root.status === "offline") root.scheduleRefresh()
+        }
+    }
+
+    onActiveChanged: root.scheduleRefresh()''', '''    function _retryUnavailable(): void {
+        if (root.status === "offline" || root.status === "error") {
+            root._latestTrackKey = "";
+            root.scheduleRefresh();
+        }
+    }
+
+    Connections {
+        target: Network
+        function onEffectiveConnectivityChanged() {
+            if (root.active) root._retryUnavailable();
+        }
+    }
+
+    onActiveChanged: {
+        if (root.active && (root.status === "offline" || root.status === "error"))
+            root._retryUnavailable();
+        else
+            root.scheduleRefresh();
+    }'''),
     ('''            duration: snapshot.duration
         };''', '''            duration: snapshot.duration,
             localFile: snapshot.localFile,
@@ -2679,21 +2729,31 @@ patch("services/LyricsService.qml", [
     ('''        lyricsProc.command = [
             `${Directories.scriptsPath}/lib/accel-run`,
             "lyrics",''', '''        root._runningCacheKey = request.cacheKey;
-        const accel = `${Directories.scriptsPath}/lib/accel-run`;
+        const accel = Quickshell.shellPath("ryokuPort/bin/inir-accel");
         const args = ['''),
     ('''        lyricsProc.running = true;
     }''', '''        lyricsProc.command = request.localFile
             ? ["/usr/bin/python3", `${Directories.scriptsPath}/lyrics/lyrics.py`, "--sidecar",
-                request.localFile, Network.online ? "1" : "0", accel, ...args]
+                request.localFile, accel, ...args]
             : [accel, "lyrics", ...args];
         lyricsProc.running = true;
     }'''),
+    ('''                if (raw.length === 0)
+                    return;''', '''                if (raw.length === 0) {
+                    root._publishFailure(root._runningRequestId, "error");
+                    return;
+                }'''),
+    ('''                        console.log("LyricsService: unparseable lyrics output:", raw.slice(0, 200));
+                    return;''', '''                        console.log("LyricsService: unparseable lyrics output:", raw.slice(0, 200));
+                    root._publishFailure(root._runningRequestId, "error");
+                    return;'''),
     ('''                    root._publishFailure(requestId,
                         payload.status === "no_info" ? "no_info"
                             : payload.status === "error" ? "error" : "not_found");''',
      '''                    root._remember(payload.status, []);
-                    root._publishFailure(requestId,
-                        ["no_info", "error", "offline"].includes(payload.status) ? payload.status : "not_found");'''),
+                    const status = payload.status === "error" && Network.effectiveConnectivity === "none"
+                        ? "offline" : payload.status;
+                    root._publishFailure(requestId, ["no_info", "error", "offline"].includes(status) ? status : "not_found");'''),
     ('''                root._publishSuccess(requestId, lines);''',
      '''                root._remember("ok", lines);
                 root._publishSuccess(requestId, lines);'''),

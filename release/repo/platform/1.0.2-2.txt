@@ -1,0 +1,8 @@
+## Correção da atualização 1.0.2-1
+
+- A Central de Mídia consulta o LRCLIB mesmo quando o sistema informa conexão limitada. As letras voltam a ser buscadas ao recuperar a conexão sem precisar trocar de faixa. Arquivos `.lrc` locais continuam funcionando sem internet.
+- O trilho lateral das Ilhas horizontais agora compartilha o contorno do painel, eliminando a dobra na junção com a barra sem mudar a posição dos botões.
+
+Quem pulou a atualização anterior também recebe a Central de Mídia com as abas Reprodução, Letras e Mixer, alternância entre sessões e acesso pelo indicador da Ilha. Em **Prism → Som e mídia → Reprodução → Central de Mídia**, é possível manter a integração na Ilha, a bolha independente ou ambas.
+
+Nesta correção, apenas `ryoku-style-x-pilot` muda de versão, para `2.33.87-18`. Não há migração nova. O lote mantém os pacotes assinados da base e a opção de aplicar o script de workspaces especiais para quem ainda não concluiu essa etapa.

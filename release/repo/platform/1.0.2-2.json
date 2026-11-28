@@ -1,0 +1,12 @@
+{
+  "packages": [
+    {"package":"ryoku-desktop", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-6", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Base QML compartilhada, sem alteração nesta versão."},
+    {"package":"ryoku-desktop-hyprland", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-4", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Provedor e script de workspaces especiais, sem alteração nesta versão. Não troca o compositor."},
+    {"package":"ryoku-shell", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-7", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Supervisor da shell, sem alteração nesta versão."},
+    {"package":"ryoku-style-x-pilot", "version":"2.33.87-18", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/repo/style-x-pilot", "description":"Corrige a busca de letras sincronizadas e a curva do trilho lateral da Ilha horizontal."}
+  ],
+  "remove": [],
+  "configuration": [
+    {"id":"special-workspace-script", "kind":"materialize", "required":true, "title":"Aplicar o script de workspaces especiais", "description":"Atualiza a cópia instalada na configuração de usuário que os atalhos chamam. Use a materialização existente após revisar conflitos. A alteração não reinicia o Hyprland nem muda o mapa pessoal de atalhos.", "paths":["hypr/scripts/ryoku-workspace"]}
+  ]
+}

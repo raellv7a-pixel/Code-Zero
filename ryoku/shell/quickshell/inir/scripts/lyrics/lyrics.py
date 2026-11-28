@@ -145,14 +145,12 @@ def sidecar(url: str) -> list | None:
 
 
 def run_sidecar(args: list[str]) -> None:
-    url, online, accelerator, title, artist, album, duration, request_id = args
+    url, accelerator, title, artist, album, duration, request_id = args
     lines = sidecar(url)
     if lines is not None:
         emit({"status": "ok", "lines": lines} if lines else {"status": "not_found"}, request_id)
     elif not title or not artist:
         emit({"status": "no_info"}, request_id)
-    elif online != "1":
-        emit({"status": "offline"}, request_id)
     else:
         os.execv(accelerator, [accelerator, "lyrics", title, artist, album, duration, request_id])
 

@@ -1,6 +1,9 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X loads timed lyrics on limited connections and smooths the Island's
+  side rail.** The Media Center tries LRCLIB regardless of the system
+  connectivity probe. On horizontal bars, the rail now shares the page outline.
 - **Style-X adds a Media Center to the Island.** Open the player from the
   compact playback indicator or the side rail; switch sessions, follow timed
   lyrics and mix system and app audio. Prism controls the separate media
