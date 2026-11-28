@@ -1,0 +1,4 @@
+module qs.ryokuPort.notifications
+AdaptiveNotifications 1.0 AdaptiveNotifications.qml
+IslandNotificationBadge 1.0 IslandNotificationBadge.qml
+NotificationCenter 1.0 NotificationCenter.qml

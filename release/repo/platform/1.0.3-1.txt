@@ -1,0 +1,8 @@
+## Adaptive Notifications na Style X
+
+- A própria Ilha se alarga e ganha altura para mostrar uma notificação, com um contorno contínuo. Ao recolher, a notificação permanece no histórico e o sino mostra quantas estão pendentes.
+- Clique no sino para abrir a Central de Notificações. O histórico agrupa avisos por aplicativo e permite consultar, responder quando o aplicativo oferece a ação, remover itens ou grupos e ativar o Não Perturbe.
+- Em **Prism → Notificações**, personalize as prévias, a duração, o contador, a alternância de ícones e o brilho. A bolha independente e o resumo dos Controles Rápidos continuam disponíveis.
+- Os avisos não trocam a página aberta nem interrompem a Central de Mídia. Quem pulou a atualização anterior também recebe a correção da busca de letras sincronizadas e do contorno do trilho lateral.
+
+Apenas `ryoku-style-x-pilot` muda de versão, para `2.33.87-19`. Não há migração nova. O lote mantém os pacotes assinados da base e a etapa de aplicar o script de workspaces especiais para quem ainda não a concluiu.

@@ -1,6 +1,10 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X brings Adaptive Notifications into the Island.** The Island's
+  outline expands to show a preview and then returns to a pending indicator
+  without deleting history. The Notification Center groups alerts by app;
+  the existing bubble and Quick Controls summary remain available.
 - **Style-X loads timed lyrics on limited connections and smooths the Island's
   side rail.** The Media Center tries LRCLIB regardless of the system
   connectivity probe. On horizontal bars, the rail now shares the page outline.

@@ -122,6 +122,7 @@ var captureGroups = [
     "Recording audio", "Recording files", "Discord copies"
 ];
 var playerGroups = ["Media Center"];
+var notificationGroups = ["Adaptive Notifications", "Banners", "Do Not Disturb", "Sound", "Apps"];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -153,7 +154,8 @@ function legacyGroups(page, group) {
 }
 
 function groupOrder(page, group) {
-    const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups : page === "player" ? playerGroups : [];
+    const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups
+        : page === "player" ? playerGroups : page === "notifications" ? notificationGroups : [];
     const index = groups.indexOf(group);
     return index < 0 ? groups.length : index;
 }

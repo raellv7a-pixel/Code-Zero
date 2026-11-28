@@ -113,6 +113,8 @@ install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" 
 mkdir -- "$payload/ryokuPort"
 install -d -- "$payload/ryokuPort/media" "$payload/scripts/lyrics"
 install -m 644 -- "$port/media/"{*.qml,qmldir} "$payload/ryokuPort/media/"
+install -d -- "$payload/ryokuPort/notifications"
+install -m 644 -- "$port/notifications/"{*.qml,qmldir,Presentation.js} "$payload/ryokuPort/notifications/"
 install -m 644 -- "${port%/port}/scripts/lyrics/lyrics.py" "$payload/scripts/lyrics/"
 accel="inir-accel-0.1.6-$arch"
 mkdir -- "$payload/ryokuPort/bin" "$payload/ryokuPort/licenses" "$payload/ryokuPort/fonts"
@@ -228,6 +230,7 @@ from pathlib import Path
 import json
 import re
 import sys
+import runpy
 
 payload = Path(sys.argv[1])
 family = payload / "modules/iris"
@@ -2799,6 +2802,9 @@ patch("style/IrisStyle.qml", [
     ('''    readonly property var islandActivityKinds: ["record", "timer", "task", "camera", "call", "media"]''',
      '''    readonly property var islandActivityKinds: ["record", "timer", "task", "camera", "call"]'''),
 ], port_import=False)
+notifications = Path(sys.argv[2]).parent / "notifications"
+for overlay in ("service", "integration"):
+    runpy.run_path(str(notifications / (overlay + ".py")))["apply"](payload, patch)
 
 # One lookup for both original and ported Style-X labels; the shared Ryoku
 # catalog remains the fallback for strings common to other surfaces.
@@ -2817,7 +2823,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY
