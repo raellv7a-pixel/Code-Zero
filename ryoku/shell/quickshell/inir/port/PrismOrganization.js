@@ -121,6 +121,7 @@ var captureGroups = [
     "Recording controls", "System recorder quality", "Recorder encoding",
     "Recording audio", "Recording files", "Discord copies"
 ];
+var playerGroups = ["Media Center"];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -152,7 +153,7 @@ function legacyGroups(page, group) {
 }
 
 function groupOrder(page, group) {
-    const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups : [];
+    const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups : page === "player" ? playerGroups : [];
     const index = groups.indexOf(group);
     return index < 0 ? groups.length : index;
 }

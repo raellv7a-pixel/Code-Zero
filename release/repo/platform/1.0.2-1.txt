@@ -1,0 +1,8 @@
+## Central de Mídia da Style-X
+
+- Abra a Central pelo novo destino no trilho da Ilha ou clique no indicador de mídia da Ilha minimizada. Visão geral e Controles rápidos continuam no mesmo trilho.
+- Veja capa, faixa, artista e álbum, alterne aplicativos de reprodução e ajuste a posição quando o player permitir. As abas Letras e Mixer separam as letras sincronizadas dos controles de volume e mudo por aplicativo.
+- A Ilha minimizada acompanha reprodução, pausa, progresso real e cores da capa. Se ativadas, as letras exibem só o verso atual na Ilha horizontal. Arquivos `.lrc` ao lado de músicas locais funcionam sem conexão.
+- Em **Prism → Som e mídia → Reprodução → Central de Mídia**, escolha a integração, a bolha independente ou ambas. O mesmo grupo controla animações, cores da capa, progresso e letras da Ilha minimizada.
+
+Quem vem da plataforma `1.0.1-1` atualiza apenas `ryoku-style-x-pilot` para `2.33.87-17`. A base, o provedor e o supervisor permanecem nas versões anteriores. O lote inclui os mesmos arquivos assinados desses pacotes para quem chegar pela ponte `2.33.87-14`. Não há migração nova; a aplicação do script de workspaces especiais continua disponível para quem ainda não concluiu a migração da base.

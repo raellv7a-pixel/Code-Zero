@@ -50,6 +50,11 @@ unchanged beside the code. Selected components are adapted from the iRiS family
 in inir-hub at d3808141bf8eb714961bded9304d9392557692c4. The family declares
 GPL-3.0-only in its hub.json; the Hub's separate repository license is retained
 in LICENSE.inir-hub.
+The Style-X Media Center reuses iRiS's `components/IrisArtwork.qml`,
+`IrisVisualizer.qml`, `IrisMarquee.qml`, playback and bubble components from
+that pin. It adapts `services/LyricsService.qml` and reuses `LyricsMath.js`
+from iNiR at 8b5f92a763f02a39f9081675cca7abef5f6832f8, plus the historical
+`ryoku/shell/quickshell/inir/scripts/lyrics/lyrics.py` LRC parser for local files.
 The pilot invokes the Washi colour solver from the unmodified inir-accel 0.1.6
 release by Hikari (LGPL-3.0-only). Its corresponding source and build scripts
 are at https://github.com/snowarch/inir-accel/tree/bf17b75e8a0500935f01ca7a0784570755ac325e;

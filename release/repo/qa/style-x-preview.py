@@ -30,7 +30,28 @@ NESTED_SOCKET = "style-x-display"
 NESTED_RUNTIME = "/run/p"
 SYSTEM_ENV = {"PATH": "/usr/bin", "LANG": "C.UTF-8"}
 SIGNATURE = re.compile(r"[A-Za-z0-9_-]+")
+WORKSPACE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def select_workspace(name):
+    global WORK, BUILD, CURRENT
+    if name is not None and not WORKSPACE.fullmatch(name):
+        raise PreviewError("invalid preview workspace name")
+    WORK = REPO / "local/iris-preview"
+    if name:
+        WORK = WORK / "spaces" / name
+    BUILD, CURRENT = WORK / "build", WORK / "current"
+
+
+def internal_run(path):
+    run = Path(path).resolve()
+    default = REPO / "local/iris-preview"
+    if run.parent.parent == default / "spaces":
+        select_workspace(run.parent.name)
+    if run.parent != WORK or not re.fullmatch(r"run-[a-z0-9_]+", run.name):
+        raise PreviewError("invalid preview run directory")
+    return run
 
 HYPR_CONFIG = '''hl.monitor({ output = "WAYLAND-1", mode = "preferred", position = "0x0", scale = 1 })
 hl.config({
@@ -812,15 +833,14 @@ def stop(run):
 
 def main():
     if len(sys.argv) > 3 and sys.argv[1] == "_lab_client":
-        return lab_client(Path(sys.argv[2]).resolve(), sys.argv[3:])
+        return lab_client(internal_run(sys.argv[2]), sys.argv[3:])
     if len(sys.argv) == 3 and sys.argv[1] == "_compositor":
-        run = Path(sys.argv[2]).resolve()
-        if run.parent != WORK or not run.name.startswith("run-"):
-            raise PreviewError("invalid preview run directory")
+        run = internal_run(sys.argv[2])
         with (run / "launcher.log").open("a") as log:
             os.dup2(log.fileno(), sys.stderr.fileno())
         return compositor(run)
     parser = argparse.ArgumentParser(description=__doc__, epilog="From Code-Zero: python3 release/repo/qa/style-x-preview.py run --upstream")
+    parser.add_argument("--workspace", help="keep the preview and its build in a separate named Lab")
     commands = parser.add_subparsers(dest="mode", required=True)
     launch = commands.add_parser("run", help="build and open the preview; Ctrl-C closes it")
     runtime = launch.add_mutually_exclusive_group()
@@ -847,6 +867,7 @@ def main():
     execute = commands.add_parser("exec", help="run a command inside the nested session (run scratch maps to /preview)")
     execute.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args()
+    select_workspace(opts.workspace)
     os.umask(0o077)
     if opts.mode == "run":
         upstream = opts.upstream or any((opts.artifact, opts.pilot, opts.installed_root))

@@ -32,11 +32,18 @@ def identity(archive):
 
 
 def main(args):
-    revision, version, plan, notes, arch, worktree, staged, downloads, binaries, reused = args
+    revision, version, plan, notes, arch, worktree, staged, downloads, binaries, reused, carry, carry_manifest = args
     worktree, staged, downloads = map(Path, (worktree, staged, downloads))
     helper = load_helper()
     source = json.loads(Path(plan).read_bytes(), object_pairs_hook=platform.unique_object)
     platform.require(platform.fields(source, {"packages", "remove", "configuration"}), "invalid build plan")
+    carried = {}
+    if carry:
+        prior = platform.validate(helper, json.loads(Path(carry_manifest).read_bytes(),
+                                                   object_pairs_hook=platform.unique_object))
+        platform.require(helper.version_cmp(version, prior["version"]) > 0, "carry bundle must be older")
+        carried = {entry["name"]: entry for entry in prior["plans"].get(arch, {}).get("packages", [])
+                   if entry["role"] == "owned"}
     entries = []
     for entry in source["packages"]:
         platform.require(platform.fields(entry, {"package", "version", "arch", "role", "mode", "description"},
@@ -46,6 +53,7 @@ def main(args):
                          "invalid archive identity")
         base = f"{name}-{ver.split(':')[-1]}-{target}.pkg.tar.zst"
         archive = staged / base
+        carried_entry = None
         if reused:
             for suffix in ("", ".sig"):
                 shutil.copy2(Path(reused) / (base + suffix), staged / (base + suffix))
@@ -54,6 +62,12 @@ def main(args):
             original = Path(binaries) / base
             command(["pacman-key", "--verify", str(original) + ".sig", str(original)], stdout=sys.stderr)
             shutil.copy2(original, archive)
+        elif "recipe" not in entry:
+            carried_entry = carried.get(base)
+            platform.require(carried_entry is not None and carried_entry["version"] == ver,
+                             f"{base}: no matching package in the prior signed bundle")
+            for suffix in ("", ".sig"):
+                shutil.copy2(Path(carry) / (base + suffix), staged / (base + suffix))
         else:
             recipe = entry.get("recipe", "")
             platform.require(re.fullmatch(r"release/(?:packages|repo)/[a-z0-9-]+", recipe), "invalid package recipe")
@@ -70,6 +84,9 @@ def main(args):
         platform.require(identity(archive) == (name, ver, target), f"{base}: internal identity mismatch")
         with archive.open("rb") as file:
             sha = hashlib.file_digest(file, "sha256").hexdigest()
+        if carried_entry is not None:
+            platform.require(sha == carried_entry["sha256"] and archive.stat().st_size == carried_entry["size"],
+                             f"{base}: differs from the prior signed bundle")
         signed = {k: v for k, v in entry.items() if k not in {"recipe", "arch"}}
         entries.append(signed | {"name": base, "size": archive.stat().st_size, "sha256": sha})
     manifest = {"schema": 2, "tag": platform.PREFIX + version, "version": version, "revision": revision,

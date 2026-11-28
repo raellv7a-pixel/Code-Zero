@@ -1,6 +1,10 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X adds a Media Center to the Island.** Open the player from the
+  compact playback indicator or the side rail; switch sessions, follow timed
+  lyrics and mix system and app audio. Prism controls the separate media
+  bubble and the Island's animation, artwork tint, progress and compact lyrics.
 - **Style-X puts quick controls and the overview in the same Island.** Switch
   from the rounded side rail using mouse or keyboard; only the overview shows
   the widget shortcuts. Choose the opening page in Prism; activity indicators

@@ -1,0 +1,7 @@
+singleton IslandMediaState 1.0 IslandMediaState.qml
+IslandMediaBadge 1.0 IslandMediaBadge.qml
+MediaCenter 1.0 MediaCenter.qml
+MediaPlayerPane 1.0 MediaPlayerPane.qml
+MediaLyricsPane 1.0 MediaLyricsPane.qml
+MediaMixerPane 1.0 MediaMixerPane.qml
+MediaAnimeControls 1.0 MediaAnimeControls.qml

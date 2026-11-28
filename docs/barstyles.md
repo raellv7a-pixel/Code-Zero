@@ -823,6 +823,25 @@ offers notes, images, a crosshair, resource and game views, a volume mixer, an
 FPS limiter, Discord controls and notifications. Screen recording remains in
 Ryoku's capture workflow.
 
+### Style-X Media Center
+
+Open the **Media Center** from the Island's side rail or click its compact
+playback indicator. **Now Playing** holds transport and session selection;
+**Lyrics** follows the current line and **Mixer** controls the output and
+application streams. Players without a known position or duration do not
+display a fabricated progress bar.
+
+In **Prism → Sound & media → Now Playing → Media Center**, choose the Island,
+the independent media bubble, or both. The same group controls compact
+animation, artwork colours, progress and timed lyrics. The bubble keeps its
+saved placement. With compact lyrics enabled, horizontal Islands reserve space
+only for timed lyrics; side-edge Islands keep the narrow indicator and offer
+lyrics in the expanded view.
+
+Style-X reads a UTF-8 `.lrc` alongside local media when the player advertises
+its file URL. For other tracks, the shared lyrics service can look up the
+title, artist, album and duration via LRCLIB; local file paths are not sent.
+
 ## QS Bar Settings
 
 QS Bar carries its own settings panel, **QS Bar Settings** (`controlcenter/`), the

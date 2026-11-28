@@ -17,12 +17,17 @@ Item {
     readonly property int step: Math.round(34 * d)
     readonly property int inset: Math.round(7 * d)
     readonly property int overlap: Math.round(19 * d)
+    readonly property int optionalStart: destinations.findIndex(destination => destination.optional === true)
+    readonly property int breakSpace: optionalStart > 0 ? Math.round(11 * d) : 0
+    function slotY(index: real): real {
+        return inset + index * step + breakSpace * Math.max(0, Math.min(1, index - optionalStart + 1))
+    }
     property int hinted: -1
     implicitWidth: step + inset + overlap
-    implicitHeight: destinations.length * step + 2 * inset
+    implicitHeight: destinations.length * step + 2 * inset + breakSpace
     onEnabledChanged: if (!enabled) hinted = -1
     Rectangle {
-        y: root.inset + selection.value * root.step + (root.step - height) / 2
+        y: root.slotY(selection.value) + (root.step - height) / 2
         width: Math.round(29 * root.d)
         height: width
         radius: width / 2
@@ -39,8 +44,18 @@ Item {
         }
     }
 
-    Column {
-        anchors.centerIn: parent
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.inset + root.optionalStart * root.step + Math.round((root.breakSpace - height) / 2)
+        width: Math.round(17 * root.d)
+        height: 1
+        color: IrisStyle.textTertiary
+        opacity: 0.38
+        visible: root.breakSpace > 0
+    }
+
+    Item {
+        anchors.fill: parent
         Repeater {
             id: buttons
             model: root.destinations
@@ -50,6 +65,8 @@ Item {
                 required property var modelData
                 readonly property bool current: index === root.currentIndex
                 readonly property string title: Translation.tr(modelData.label)
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: root.slotY(index)
                 width: root.step
                 height: root.step
                 focusPolicy: Qt.StrongFocus
@@ -107,7 +124,7 @@ Item {
         property int slot: 0
         z: 2
         x: root.mirrored ? root.width + root.inset : -width - root.inset
-        y: root.inset + root.step * (slot + 0.5) - height / 2
+        y: root.slotY(slot) + (root.step - height) / 2
         width: hintText.implicitWidth + 2 * Math.round(10 * root.d)
         height: hintText.implicitHeight + 2 * Math.round(5 * root.d)
         radius: IrisStyle.capsule(height)

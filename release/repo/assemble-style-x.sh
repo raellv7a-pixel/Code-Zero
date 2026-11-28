@@ -111,6 +111,9 @@ install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" 
 # Keep stock services for private compositor APIs. Neutral Style-X surfaces
 # consume the Code-Zero provider and persist dock pins via the shell daemon.
 mkdir -- "$payload/ryokuPort"
+install -d -- "$payload/ryokuPort/media" "$payload/scripts/lyrics"
+install -m 644 -- "$port/media/"{*.qml,qmldir} "$payload/ryokuPort/media/"
+install -m 644 -- "${port%/port}/scripts/lyrics/lyrics.py" "$payload/scripts/lyrics/"
 accel="inir-accel-0.1.6-$arch"
 mkdir -- "$payload/ryokuPort/bin" "$payload/ryokuPort/licenses" "$payload/ryokuPort/fonts"
 tar -xOf "$inputs/$accel.tar.gz" "$accel/inir-accel" > "$payload/ryokuPort/bin/inir-accel"
@@ -533,12 +536,13 @@ patch("bar/IrisIsland.qml", [
     ('''if (root.rightSatelliteRest && IrisStyle.cluster && root.trailingKind === kind) return true''',
      '''if (IrisStyle.cluster && root.trailingKind === kind
                 && (root.rightSatelliteRest || root.floatingSlots.includes("right"))) return true'''),
-    ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\nimport qs.ryokuPort.weather\n"),
+    ("import qs.modules.iris.style\n", "import qs.modules.iris.style\nimport qs.ryokuPort.vitals\nimport qs.ryokuPort.weather\nimport qs.ryokuPort.media\n"),
     ('Translation.tr("Recording saved"), root.clockText(root.lastRecordingSeconds)',
      'Translation.tr("Recording ended"), root.clockText(root.lastRecordingSeconds)'),
     ('''            : (root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d''',
      '''            : (root.effectivePage === "vitals" ? Math.max(680, root.pageWidth)
                 : root.effectivePage === "weather" ? Math.max(800, root.pageWidth)
+                : root.effectivePage === "media" && IslandMediaState.enabled ? Math.max(680, root.pageWidth)
                 : root.effectivePage === "activity" ? root.pageWidth * 384 / 440 : root.pageWidth) * root.d'''),
     ('''                            asynchronous: !cardPage.current
                             sourceComponent: Flickable {
@@ -1640,6 +1644,8 @@ sidebar.write_text(sidebar_text[:start] + '''            Repeater {
 ''' + sidebar_text[end:])
 patch("pieces/IrisPieces.qml", [
     ("    function floats(options: var, id: string): bool {", '''    function extraEnabled(id: string): bool {
+        // For media the same existing switch owns both attached and floating presentations.
+        if (id === "media") return root.independentMedia
         return root.listedOnIsland(id) || IrisFrame.extraOn(Config.options?.iris?.bubbles?.extras, id)
     }
     function extraPlace(id: string): string {
@@ -1650,7 +1656,7 @@ patch("pieces/IrisPieces.qml", [
         const path = root.configPath(id)
         const listed = Array.from(Config.options?.iris?.bar?.pieces ?? []).map(String)
         const onIsland = enabled && place === "island"
-        updates[path + ".enable"] = enabled && !onIsland
+        updates[path + ".enable"] = enabled && (!onIsland || id === "media")
         if (place !== undefined) updates[path + ".place"] = place
         if (onIsland && !listed.includes(id))
             updates["iris.bar.pieces"] = listed.concat([id])
@@ -1964,6 +1970,12 @@ patch("bar/island/designs/ledger/Desktop.qml", [
     ('label: "Up"', 'label: "Uptime"'),
 ], port_import=False)
 patch("pieces/IrisPieces.qml", [
+    ('''    function available(id: string): bool {
+        if (id === "media" || id === "visualizer") return root.hasPlayer''',
+     '''    readonly property bool independentMedia: Boolean(Config.options?.iris?.bubbles?.extras?.media?.enable) || root.listedOnIsland("media")
+    function available(id: string): bool {
+        if (id === "media") return root.independentMedia && root.hasPlayer
+        if (id === "visualizer") return root.hasPlayer'''),
     ('        if (id === "updates") return Updates.available', '        if (id === "updates") return IrisCodeZeroUpdates.supported'),
     ('        if (id === "shellUpdate") return ShellUpdates.showUpdate || ShellUpdates.isUpdating',
      '        if (id === "shellUpdate") return false'),
@@ -2000,6 +2012,109 @@ patch("services/Notepad.qml", [
 # The same Control Center can live in the Island or keep its independent
 # presentation. Only its host decides how to open, scroll and dismiss it.
 patch("bar/IrisIsland.qml", [
+    ('''            else if (kind === "media" && root.hasMedia) list.push("media")
+''', ""),
+    ('''        if (kind === "media") return root.hasMedia''',
+     '''        if (kind === "media") return false // Media is a destination, not an Overview widget.'''),
+    ('''.concat(IrisPieces.carriedBy(Config.options?.iris?.bubbles, IrisStyle.structuralValue("bar.pieces", [])).filter(kind => kind !== "media"))''',
+     '''.concat(IrisPieces.carriedBy(Config.options?.iris?.bubbles, IrisStyle.structuralValue("bar.pieces", [])))'''),
+    ('''    ColorQuantizer {
+        id: tintQuantizer
+        source: root.hasMedia ? MediaArtwork.displaySource : ""
+        depth: 2
+        rescaleSize: 48
+    }
+    readonly property color artTint: IrisStyle.artTintOf(tintQuantizer.colors)''',
+     '''    readonly property color artTint: IslandMediaState.artTint'''),
+    ('''    readonly property bool artBehind: artBackdrop.active''',
+     '''    readonly property bool artBehind: artBackdrop.active
+    readonly property bool mediaPageAvailable: IslandMediaState.enabled || IrisPieces.independentMedia && root.hasMedia
+        && (!root.opensCards || String(Config.options?.iris?.player?.bubbleOpens ?? "card") === "island")
+    readonly property bool mediaAtRest: IslandMediaState.enabled && IslandMediaState.engaged && !root.compactSizeClass
+        && root.mediaRoom >= (root.vertical ? mediaBadge.implicitHeight : mediaBadge.lead + mediaBadge.badgeWidth + mediaBadge.gap)
+    readonly property real mediaRoom: Math.max(0, root.availableWidth - Math.max(root.compactFloor,
+        Math.min(root.compactCeiling, root.compactContentWidth + Math.round(29 * root.d * root.breathing)))
+        - root.barPieceReserve)
+    readonly property real mediaSlot: mediaInset.value
+    IrisSpring {
+        id: mediaInset
+        surface: "island"; intent: "move"; minimum: 0; epsilon: 0.5
+        to: root.mediaAtRest ? Math.min(root.mediaRoom, mediaBadge.reserve) : 0
+    }'''),
+    ('''    readonly property bool heartShown: !root.zoned || root.compactMode !== "idle" || !barZones.hasTime
+    readonly property real heartTarget: !root.heartShown ? 0
+        : Math.max(root.compactFloor, Math.min(root.compactCeiling, root.compactContentWidth + Math.round(29 * root.d * root.breathing)))''',
+     '''    readonly property bool heartShown: !root.zoned || root.compactMode !== "idle" || !barZones.hasTime || root.mediaSlot > 0.5
+    readonly property real heartTarget: !root.heartShown ? 0
+        : Math.min(root.availableWidth, Math.max(root.compactFloor, Math.min(root.compactCeiling,
+            root.compactContentWidth + Math.round(29 * root.d * root.breathing))) + root.mediaSlot)'''),
+    ('''            root.compactContentWidth + Math.round(29 * root.d * root.breathing)) + root.barPieceReserve))''',
+     '''            root.compactContentWidth + Math.round(29 * root.d * root.breathing)) + root.barPieceReserve + root.mediaSlot))'''),
+    ('''    readonly property Item restingCover: IrisStyle.cluster && leftSatellite.shown''',
+     '''    readonly property Item restingCover: root.mediaAtRest && mediaBadge.coverReady ? mediaBadge.artworkItem : IrisStyle.cluster && leftSatellite.shown'''),
+    ('''        running: root.playing && !root.ytMusic
+        onTriggered: root.player?.positionChanged()''',
+     '''        running: !IslandMediaState.enabled && IrisPieces.independentMedia && root.visualExpanded
+            && root.effectivePage === "media" && root.playing && !root.ytMusic
+        onTriggered: root.player?.positionChanged()'''),
+    ('''                width: Math.max(0, compactRow.laidWidth - compactRow.leadMargin - 15 * root.d - root.barPieceReserve - 2 * compactRow.wing)''',
+     '''                    + root.mediaSlot
+                width: Math.max(0, compactRow.laidWidth - compactRow.leadMargin - 15 * root.d - root.barPieceReserve - 2 * compactRow.wing - root.mediaSlot)'''),
+    ('''                readonly property real boxWidth: Math.max(0, designFace.laidWidth - root.barPieceReserve)''',
+     '''                    + root.mediaSlot
+                readonly property real boxWidth: Math.max(0, designFace.laidWidth - root.barPieceReserve - root.mediaSlot)'''),
+    ('''            IslandCompactColumn {
+                id: compactColumn''',
+     '''            IslandMediaBadge {
+                id: mediaBadge
+                vertical: root.vertical
+                presented: root.visible && root.mediaAtRest && !root.visualExpanded && root.heartShown
+                    && root.heartUncovered > 0.1
+                lyricRoom: Math.max(0, root.mediaRoom - lead - badgeWidth - 2 * gap)
+                settled: !mediaInset.running && !heartSpring.running && !restWidthSpring.running && !chassisSpring.running
+                coverHidden: coverFlight.hides(artworkItem)
+                opacity: (presented ? 1 : 0) * root.heartUncovered
+                visible: opacity > 0 && root.mediaSlot > 0.5
+                z: 2
+                width: root.vertical ? parent.width : root.mediaSlot
+                height: root.vertical ? root.mediaSlot : root.compactHeight
+                x: root.vertical ? 0 : (root.zoned ? barZones.heartAlong : Math.max(0, (parent.width - chassis.restW) / 2))
+                    + (root.piecesAtStart ? root.barPieceReserve : 0)
+                y: root.vertical ? (root.piecesAtStart ? root.barPieceReserve : 0)
+                    : Math.round((parent.height - height) / 2) + designFace.swellShift
+                onActivated: if (presented && !IrisState.edit) root.openPage("media", true, null)
+                Behavior on opacity { NumberAnimation { duration: IrisStyle.duration(160); easing.type: IrisStyle.feedbackEasing } }
+            }
+
+            IslandCompactColumn {
+                id: compactColumn'''),
+    ('''                height: root.zoned ? Math.round(root.heartLength) : parent.height - root.barPieceReserve
+                y: root.zoned ? Math.round(barZones.heartAlong) : root.piecesAtStart ? root.barPieceReserve : 0''',
+     '''                height: Math.max(0, (root.zoned ? Math.round(root.heartLength) : parent.height - root.barPieceReserve) - root.mediaSlot)
+                y: (root.zoned ? Math.round(barZones.heartAlong) : root.piecesAtStart ? root.barPieceReserve : 0) + root.mediaSlot'''),
+    ('''                            readonly property string designUrl: IrisDesign.skin("islandMedia")
+                            source: mediaLoader.designUrl
+                            sourceComponent: mediaLoader.designUrl.length > 0 ? null : engineMediaPage
+                            onLoaded: if (mediaLoader.designUrl.length > 0) item.island = root''',
+     '''                            readonly property string designUrl: IslandMediaState.enabled ? "" : IrisDesign.skin("islandMedia")
+                            source: mediaLoader.designUrl
+                            sourceComponent: IslandMediaState.enabled ? mediaCenter : mediaLoader.designUrl.length > 0 ? null : engineMediaPage
+                            onLoaded: if (mediaLoader.designUrl.length > 0) item.island = root
+                            Component {
+                                id: mediaCenter
+                                MediaCenter {
+                                    island: root
+                                    pageActive: mediaPage.current && root.visualExpanded
+                                    availableHeight: Math.max(0, (root.targetScreen?.height ?? 720)
+                                        - IrisFrame.safeInset("top", root.targetScreen?.name ?? "")
+                                        - IrisFrame.safeInset("bottom", root.targetScreen?.name ?? "") - 3 * root.padding - root.compactHeight)
+                                    plateRadius: IrisStyle.concentric(chassis.openRadius, root.padding, IrisStyle.radiusRow)
+                                }
+                            }'''),
+    ('''                implicitHeight: root.effectivePage === "controls" ? controlsPage.implicitHeight''',
+     '''                implicitHeight: Math.max(root.destinations.length > 1 ? destinationRail.implicitHeight + 2 : 0,
+                    root.effectivePage === "controls" ? controlsPage.implicitHeight'''),
+    ('''                        : desktopPage.implicitHeight''', '''                        : desktopPage.implicitHeight)'''),
     ('''    // Where a tap on the Island goes: what it shows, who is using the mic or screen, else the desktop page.
     readonly property string tapPage: IrisStyle.cluster
         ? (root.islandActivity.length > 0 || root.privacyLive ? "activity" : "desktop") : root.pageFor(root.primary)''',
@@ -2025,7 +2140,7 @@ patch("bar/IrisIsland.qml", [
         if (requested === "media" && !root.hasMedia) return root.pageFor(root.primary)
         if (requested === "activity" && !root.hasSystemActivity) return root.pageFor(root.primary)''',
      '''        const requested = root.page || root.openingPage
-        if (requested === "media" && !root.hasMedia || requested === "activity" && !root.hasSystemActivity
+        if (requested === "media" && !root.mediaPageAvailable || requested === "activity" && !root.hasSystemActivity
                 || requested === "controls" && !root.controlsAvailable) return root.openingPage'''),
     ('''        const visible = root.navItems.filter(kind => root.navAvailable(kind))''',
      '''        const visible = root.navItems.filter(kind => !root.destinations.some(destination => destination.page === kind) && root.navAvailable(kind))'''),
@@ -2034,7 +2149,8 @@ patch("bar/IrisIsland.qml", [
     ('''    readonly property var pageCycle: root.navEntries.filter(entry => (entry.page ?? "").length > 0).map(entry => entry.page)''',
      '''    readonly property var destinations: [
         { page: "desktop", label: "Overview", glyph: "space_dashboard", widgets: true },
-        { page: "controls", label: "Quick controls", glyph: "tune", enabled: root.controlsAvailable }
+        { page: "controls", label: "Quick controls", glyph: "tune", enabled: root.controlsAvailable },
+        { page: "media", label: "Media Center", glyph: "music_note", optional: true, enabled: IslandMediaState.enabled }
     ].filter(destination => destination.enabled !== false)
     readonly property int destinationIndex: Math.max(0, root.destinations.findIndex(destination => destination.page === root.effectivePage))
     readonly property bool widgetNavVisible: root.destinations[root.destinationIndex].widgets === true
@@ -2187,6 +2303,10 @@ patch("bar/IrisIsland.qml", [
                     id: islandGrip'''),
     ('''                        root.openPage(root.tapPage, true, null)''',
      '''                        const privacy = root.privacyLive && root.hitMark(root.compactPrivacyMark, mouse.x, mouse.y)
+                        if (mediaBadge.presented && root.hitMark(mediaBadge, mouse.x, mouse.y)) {
+                            mediaBadge.activated()
+                            return
+                        }
                         const activity = root.compactActivity.length > 0
                             && root.hitMark(root.compactActivityMark ?? designActivityMark, mouse.x, mouse.y)
                         root.openPage(privacy ? "activity" : activity ? root.pageFor(root.compactActivity) : root.openingPage, true, null)'''),
@@ -2323,6 +2443,12 @@ patch("bar/IrisIsland.qml", [
      '''                    visible: root.navUrl.length === 0 && root.widgetNavVisible'''),
 ], port_import=False)
 patch("bar/IrisBar.qml", [
+    ('''            const open = IrisState.bubbleCard?.kind === "media"
+            if (action === "close"''', '''            const open = IrisState.bubbleCard?.kind === "media"
+            if (!IrisPieces.independentMedia && action !== "close") return
+            if (action === "close"'''),
+    ('''            if (!IrisPieces.cardIds.includes(kind)) return "Unknown card"''',
+     '''            if (!IrisPieces.cardIds.includes(kind) || kind === "media" && !IrisPieces.independentMedia) return "Unknown card"'''),
     ('''                    enabled: barWindow.expanded
                     onActivated: islandLoader.item.expanded = false''',
      '''                    enabled: barWindow.expanded && !(controlCentreLoader.item?.morphOpen ?? false)
@@ -2491,11 +2617,116 @@ patch("stage/IrisCardContent.qml", [
     ('''            IrisNetworkList {''', '''            IrisNetworkList {
                 onDismiss: GlobalStates.controlPanelOpen = false'''),
 ], port_import=False)
+patch("stage/IrisStage.qml", [
+    ('''    readonly property bool mediaKept: (Config.options?.iris?.player?.cardPinned ?? false)''',
+     '''    readonly property bool independentMedia: IrisPieces.independentMedia
+    onIndependentMediaChanged: {
+        if (!root.independentMedia && IrisState.bubbleCard?.kind === "media") root.closeCard()
+    }
+    readonly property bool mediaKept: root.independentMedia && (Config.options?.iris?.player?.cardPinned ?? false)'''),
+], port_import=False)
+patch("services/MprisController.qml", [
+    ('''\t\tconst trackLength = player.length ?? 0;''',
+     '''\t\t// Without mpris:length Quickshell returns the playhead, not the duration.
+\t\tconst trackLength = player.lengthSupported ? (player.length ?? 0) : 0;'''),
+    ('''list.find(p => (p.dbusName ?? "").toLowerCase().includes(key) || (p.identity ?? "").toLowerCase().includes(key))''',
+     '''list.find(p => (p?.dbusName ?? "").toLowerCase().includes(key) || (p?.identity ?? "").toLowerCase().includes(key))'''),
+], root=payload, port_import=False)
+patch("services/LyricsService.qml", [
+    ('''    property var lyricsLines: []''', '''    property var lyricsLines: []
+    readonly property bool matchesActiveTrack: root._publishedTrackKey !== "" && root._publishedTrackKey === root._snapshot().key
+    property var _results: new Map()
+    property string _runningCacheKey: ""
+    function _remember(status: string, lines: var): void {
+        const key = root._runningCacheKey;
+        if (!key || (status !== "ok" && status !== "not_found")) return;
+        if (root._results.size >= 24) root._results.delete(root._results.keys().next().value);
+        root._results.set(key, { status, lines, until: Date.now() + (status === "ok" ? 3600000 : 300000) });
+    }'''),
+    ('''        const duration = MprisController.lengthOf(player);
+        const key''', '''        const duration = MprisController.lengthOf(player);
+        const url = String(player?.metadata?.["xesam:url"] ?? "");
+        const localFile = url.toLowerCase().startsWith("file://") ? url : "";
+        const key'''),
+    ('''            player?.uniqueId ?? 0,
+            title,''', '''            player?.uniqueId ?? 0,
+            String(player?.metadata?.["mpris:trackid"] ?? ""),
+            localFile,
+            title,'''),
+    ('''            album: album,
+            duration: duration
+        };''', '''            album: album,
+            duration: duration,
+            localFile: localFile,
+            cacheKey: localFile ? "" : JSON.stringify([title, artist, album, Math.floor(duration)])
+        };'''),
+    ('''        if (!snapshot.title || !snapshot.artist) {''',
+     '''        const cached = root._results.get(snapshot.cacheKey);
+        if (cached && cached.until > Date.now()) {
+            root._pendingRequest = null;
+            if (lyricsProc.running) lyricsProc.running = false;
+            if (cached.status === "ok") root._publishSuccess(requestId, cached.lines);
+            else root._publishFailure(requestId, cached.status);
+            return;
+        }
+        if (!snapshot.localFile && (!snapshot.title || !snapshot.artist)) {'''),
+    ('''        if (!Network.online) {''', '''        if (!snapshot.localFile && !Network.online) {'''),
+    ('''            duration: snapshot.duration
+        };''', '''            duration: snapshot.duration,
+            localFile: snapshot.localFile,
+            cacheKey: snapshot.cacheKey
+        };'''),
+    ('''        lyricsProc.command = [
+            `${Directories.scriptsPath}/lib/accel-run`,
+            "lyrics",''', '''        root._runningCacheKey = request.cacheKey;
+        const accel = `${Directories.scriptsPath}/lib/accel-run`;
+        const args = ['''),
+    ('''        lyricsProc.running = true;
+    }''', '''        lyricsProc.command = request.localFile
+            ? ["/usr/bin/python3", `${Directories.scriptsPath}/lyrics/lyrics.py`, "--sidecar",
+                request.localFile, Network.online ? "1" : "0", accel, ...args]
+            : [accel, "lyrics", ...args];
+        lyricsProc.running = true;
+    }'''),
+    ('''                    root._publishFailure(requestId,
+                        payload.status === "no_info" ? "no_info"
+                            : payload.status === "error" ? "error" : "not_found");''',
+     '''                    root._remember(payload.status, []);
+                    root._publishFailure(requestId,
+                        ["no_info", "error", "offline"].includes(payload.status) ? payload.status : "not_found");'''),
+    ('''                root._publishSuccess(requestId, lines);''',
+     '''                root._remember("ok", lines);
+                root._publishSuccess(requestId, lines);'''),
+    ('''            root._runningTrackKey = "";
+            Qt.callLater''', '''            root._runningTrackKey = "";
+            root._runningCacheKey = "";
+            Qt.callLater'''),
+], root=payload, port_import=False)
 patch("IrisConfigSchema.qml", [
+    ('''    property JsonObject player: JsonObject {
+        property bool roundCover: false''', '''    property JsonObject player: JsonObject {
+        property bool islandCenter: true
+        property bool islandMotion: true
+        property bool islandColors: true
+        property bool islandProgress: true
+        property bool islandLyrics: false
+        property bool roundCover: false'''),
     ('        property int pageWidth: 440\n',
      '        property string openingPage: "desktop"\n        property int pageWidth: 440\n'),
 ], port_import=False)
 patch("settings/IrisOptions.qml", [
+    ('''        { section: "bar", group: "Live activities", label: "Music", description: "The song takes the Island while it plays, or the bubble beside it.", path: "iris.bar.activities.media", kind: "switch", fallback: true, keywords: ["music", "song", "player", "media", "now playing", "música"] },
+''', ""),
+    (''',{label:"Music",value:"media",glyph:"music_note"}''', ""),
+    (''', media: "Music" })[IrisStyle.islandActivityOrder''', ''' })[IrisStyle.islandActivityOrder'''),
+    ('''        { section: "player", group: "Bubble", label: "Media bubble opens"''',
+     '''        { section: "player", group: "Media Center", label: "Media Center in the Island", description: "Add the Media Center to the Island and open it from the compact playback indicator.", path: "iris.player.islandCenter", kind: "switch", fallback: true, keywords: ["music", "mídia", "ilha", "player"] },
+        { section: "player", group: "Media Center", label: "Independent media bubble", description: "Keep the original media bubble available with or without the Island integration.", path: "iris.bubbles.extras.media.enable", kind: "switch", fallback: false },
+        { section: "player", group: "Media Center", label: "Compact playback animation", description: "Animate the playback indicator while music is playing.", path: "iris.player.islandMotion", kind: "switch", fallback: true, visibleWhen: "iris.player.islandCenter" },
+        { section: "player", group: "Media Center", label: "Album artwork colours", description: "Tint the compact media indicator from the cover art.", path: "iris.player.islandColors", kind: "switch", fallback: true, visibleWhen: "iris.player.islandCenter" },
+        { section: "player", group: "Media Center", label: "Compact playback progress", description: "Draw a progress line when the player provides a position and duration.", path: "iris.player.islandProgress", kind: "switch", fallback: true, visibleWhen: "iris.player.islandCenter" },
+        { section: "player", group: "Media Center", label: "Synced lyrics in the compact Island", description: "Make room for the current line when timed lyrics are available.", path: "iris.player.islandLyrics", kind: "switch", fallback: false, visibleWhen: "iris.player.islandCenter" },
+        { section: "player", group: "Bubble", label: "Media bubble opens"'''),
     ('''        { target: "island", group: "Pages", label: "Page width"''',
      '''        { target: "island", group: "Pages", label: "Opening page", description: "Choose the page opened by clicking the Island. Activity indicators still open their own pages.", path: "iris.bar.openingPage", kind: "choice", fallback: "desktop", showIf: () => Config.options?.iris?.modules?.controlCenter ?? true, choices: [{label:"Overview",value:"desktop",glyph:"space_dashboard"},{label:"Quick controls",value:"controls",glyph:"tune"}] },
         { target: "island", group: "Pages", label: "Page width"'''),
@@ -2503,6 +2734,10 @@ patch("settings/IrisOptions.qml", [
      '''Arrange the widget row and the order of pages when scrolling or swiping. Use the side icons for Overview and Quick controls.'''),
     ('''The Island itself becomes the Control Center, or a panel hangs from it.''',
      '''Quick controls stay in the Island. Choose A panel to also use the independent controls bubble and open its own panel from shortcuts.'''),
+], port_import=False)
+patch("style/IrisStyle.qml", [
+    ('''    readonly property var islandActivityKinds: ["record", "timer", "task", "camera", "call", "media"]''',
+     '''    readonly property var islandActivityKinds: ["record", "timer", "task", "camera", "call"]'''),
 ], port_import=False)
 
 # One lookup for both original and ported Style-X labels; the shared Ryoku
@@ -2522,7 +2757,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

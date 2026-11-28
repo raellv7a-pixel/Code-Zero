@@ -15,7 +15,7 @@ readonly platform_bridge=2.33.87-14
 usage() {
   cat <<'EOF'
 Usage: publish-style-x.sh [--bridge | --platform-bridge | --platform VERSION]
-                         [--inputs DIR] [--publish [--reuse DIR]] COMMIT NOTES_FILE
+                         [--inputs DIR] [--carry-from DIR] [--publish [--reuse DIR]] COMMIT NOTES_FILE
 
 Build and sign the native pilot and any packages pinned for the selected release.
 Without --publish this only produces local artifacts. Use --publish --reuse
@@ -29,6 +29,8 @@ The migrated helper discovers newer signed bundles among public prereleases.
 Publish the final v1 bridge with --platform-bridge, then use --platform VERSION
 with the approved release/repo/platform/VERSION.json. Optional --inputs DIR
 supplies signed distribution dependency archives when the plan needs them.
+Use --carry-from DIR for unchanged owned packages in a prior signed platform
+bundle. Omit their recipe in the new plan. Do not pass it with --reuse.
 
 RYOKU_STYLE_X_INIR       local iNiR checkout (default: ../iNiR beside Code-Zero)
 RYOKU_STYLE_X_INIR_HUB   local Hub checkout (default: local/inir-hub in Code-Zero)
@@ -47,14 +49,19 @@ reuse=
 platform_transition=false
 platform_version=
 inputs=
+carry_from=
 while (( $# )); do
   case $1 in
     --publish) publish=true; shift ;;
     --bridge) bridge=true; shift ;;
     --platform-bridge) platform_transition=true; shift ;;
-    --platform|--inputs)
+    --platform|--inputs|--carry-from)
       (( $# >= 2 )) && [[ -n $2 ]] || die "$1 requires an argument"
-      if [[ $1 == --platform ]]; then platform_version=$2; else inputs=$(realpath -e -- "$2"); fi
+      case $1 in
+        --platform) platform_version=$2 ;;
+        --inputs) inputs=$(realpath -e -- "$2") ;;
+        --carry-from) carry_from=$(realpath -e -- "$2") ;;
+      esac
       shift 2 ;;
     --reuse)
       (( $# >= 2 )) && [[ -n $2 ]] || die '--reuse requires an artifact directory'
@@ -71,6 +78,8 @@ done
 [[ $platform_transition == false || -z $platform_version ]] || die 'incompatible release modes'
 [[ -z $platform_version || $platform_version =~ ^[0-9]+(\.[0-9]+)+-[0-9]+$ ]] || die 'invalid platform release version'
 [[ -z $inputs || -n $platform_version ]] || die '--inputs requires --platform'
+[[ -z $carry_from || ( -n $platform_version && -z $reuse ) ]] ||
+  die '--carry-from requires --platform and is only for preparing a new bundle'
 [[ $EUID -ne 0 ]] || die 'run as the release maintainer, not root'
 notes_file=$2
 [[ -f $notes_file ]] || die "not a notes file: $notes_file"
@@ -132,6 +141,16 @@ awk -F: -v key="$fingerprint" '
     END { exit (pubs != 1 || !pinned) }
 ' <<< "$key_ids" || die "committed public key must contain only $fingerprint"
 
+verify_signature() {
+  local label=$1 status
+  shift
+  status=$("${verify_gpg[@]}" --status-fd 1 "$@") || die "invalid $label signature"
+  awk -v key="$fingerprint" '
+    $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if ($3 == key || $NF == key) pinned = 1 }
+    $1 == "[GNUPG:]" && $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYREVOKED|KEYEXPIRED|SIGEXPIRED)$/ { bad = 1 }
+    END { exit (bad || count != 1 || !pinned) }
+  ' <<< "$status" || die "$label was not signed by $fingerprint"
+}
 shopt -s nullglob
 mkdir -- "$scratch/assets"
 if [[ -n $platform_version ]]; then
@@ -161,11 +180,16 @@ if [[ -n $platform_version ]]; then
     mkdir -p -- "$srcdest"
     srcdest=$(realpath -e -- "$srcdest")
   fi
+  carry_manifest=
+  if [[ -n $carry_from ]]; then
+    carry_manifest=$scratch/carry.verified
+    verify_signature 'prior platform manifest' --output "$carry_manifest" --decrypt "$carry_from/code-zero.asc"
+  fi
   (
     umask 022
     python3 -B "$worktree/release/repo/style-x-pilot/prepare_platform.py" \
       "$revision" "$version" "$plan" "$scratch/notes" "$package_arch" "$worktree" "$scratch/assets" \
-      "$srcdest" "$inputs" "$reuse"
+      "$srcdest" "$inputs" "$reuse" "$carry_from" "$carry_manifest"
   ) > "$scratch/manifest.json" || die 'could not prepare platform release'
   app_assets=()
   for archive in "$scratch/assets/"*.pkg.tar.zst; do
@@ -399,21 +423,12 @@ if [[ -z $reuse ]]; then
     "${gpg_sign[@]}" --output "$shell_pkg.sig" --detach-sign "$shell_pkg" || die 'could not sign companion'
   fi
   for ((i=0; i<${#app_assets[@]}; i+=2)); do
+    [[ ! -f ${app_assets[i+1]} ]] || continue
     "${gpg_sign[@]}" --output "${app_assets[i+1]}" --detach-sign "${app_assets[i]}" || die 'could not sign app'
   done
   "${gpg_sign[@]}" --output "$manifest" --clearsign "$scratch/manifest.json" || die 'could not sign manifest'
 fi
 
-verify_signature() {
-  local label=$1 status
-  shift
-  status=$("${verify_gpg[@]}" --status-fd 1 "$@") || die "invalid $label signature"
-  awk -v key="$fingerprint" '
-    $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if ($3 == key || $NF == key) pinned = 1 }
-    $1 == "[GNUPG:]" && $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYREVOKED|KEYEXPIRED|SIGEXPIRED)$/ { bad = 1 }
-    END { exit (bad || count != 1 || !pinned) }
-  ' <<< "$status" || die "$label was not signed by $fingerprint"
-}
 if [[ -n $pkg ]]; then verify_signature package --verify "$pkg.sig" "$pkg"; fi
 if (( ${#shell_assets[@]} )); then
   verify_signature companion --verify "$shell_pkg.sig" "$shell_pkg"
