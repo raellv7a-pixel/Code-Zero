@@ -82,6 +82,8 @@ class PlatformLab(unittest.TestCase):
                                    f"conflict = {LEGACY}", f"replaces = {LEGACY}", f"provides = {LEGACY}")
         cls.replacement = cls.package(ADDITION, "1.1-1")
         cls.optional = cls.package(OPTIONAL)
+        cls.optional_newer = cls.package(OPTIONAL, "1.0-2")
+        cls.replacement_newer = cls.package(ADDITION, "1.1-2")
         cls.if_installed = cls.package(IF_INSTALLED)
         cls.missing = cls.package(MISSING, "1.0-1", f"depend = {UNAVAILABLE}>=2")
         cls.conflict = cls.package(CONFLICT)
@@ -261,6 +263,30 @@ class PlatformLab(unittest.TestCase):
         self.assert_packages(installed=(self.core_update, self.addition, self.optional, self.retained),
                              absent=(LEGACY, OBSOLETE))
         self.assertEqual(self.check()["state"], "current")
+
+    def test_newer_installed_optional_package_is_not_a_pending_change(self):
+        newer = self.optional_newer
+        self.pacman_install(newer)
+        self.publish(dict(self.optional, mode="optional"))
+
+        checked = self.check()
+        self.assertEqual(checked["state"], "current")
+        self.assert_operations(checked)
+        requested = self.plan(checked, OPTIONAL)
+        self.assert_operations(requested)
+        self.install(requested, OPTIONAL, error="Não há operações de pacote selecionadas")
+        self.assert_packages(installed=(newer,))
+
+    def test_newer_installed_packages_still_block_required_changes_and_replacements(self):
+        newer_replacement = self.replacement_newer
+        self.pacman_install(self.core_changed, self.legacy, newer_replacement)
+        self.publish(self.core, dict(self.replacement, mode="optional", replaces=[LEGACY]))
+
+        checked = self.check()
+        self.assert_operations(checked, **{CORE: ("blocked", True, True, []),
+                                           ADDITION: ("blocked", False, False, [LEGACY])})
+        self.install(checked, error="O plano contém uma substituição incompatível")
+        self.assert_packages(installed=(self.core_changed, self.legacy, newer_replacement))
 
     def test_preparation_rejects_implicit_removal_and_missing_dependency(self):
         self.pacman_install(self.core, self.legacy)

@@ -139,7 +139,8 @@ def make_plan(legacy, release, arch, installed, optional):
             # ALPM will either use the installed version or reject the transaction.
             continue
         order = legacy.version_cmp(version, old) if old else 1
-        if order == 0 and not replaces:
+        # An ordinary optional package is already satisfied by a newer local version.
+        if not replaces and (order == 0 or (order < 0 and mode == "optional")):
             continue
         action = "blocked" if order < 0 else "replace" if replaces else "update" if old else "install"
         rows.append({"id": name, "name": name, "action": action, "from": old or "", "to": version,

@@ -20,6 +20,10 @@
 
 O Prism mostra o manifesto verificado, as operações efetivas e a seleção opcional. O helper privilegiado revalida o topo, o digest do manifesto e o hash do plano. O hash cobre a versão instalada relevante e as escolhas. Os arquivos são conferidos por tamanho, SHA-256, assinatura Code-Zero e identidade interna. Sob o lock do ALPM, o helper só confirma os conjuntos exatos de instalação e remoção já revisados e conserva as verificações de dependência, conflitos, espaço e assinatura do Pacman. Não há banco de sincronização nem repositório remoto dentro da transação. O progresso distingue transferência, verificação, preparação e transação; não inventa porcentagem para a etapa de escrita.
 
+Um pacote opcional sem substituições pendentes não aparece como atualização
+se a versão já instalada for igual ou mais nova. O atualizador não faz
+downgrade nem remove um pacote para forçar uma substituição incompatível.
+
 Configurações do usuário são uma etapa separada, sem autenticação administrativa. O manifesto pode declarar migrações JSON em folhas conhecidas, mudanças de base entregues por `ryoku materialize` ou instruções manuais. A prévia informa o valor divergente como conflito, sem expor seu conteúdo no plano de pacotes. Uma escolha de configuração não autoriza instalar outros pacotes. Uma escolha opcional pode manter o estado anterior; uma obrigatória não é aplicada silenciosamente. A aplicação JSON revalida o estado aprovado, grava backup privado e preserva o resto do documento. Atalhos, overrides, regras Lua e preferências fora do escopo não são escritos pelo helper root. Arquivos de base que dependem da materialização são revisados separadamente porque `ryoku materialize` converge toda a árvore e reporta os forks preservados. Não apague uma personalização para resolver um conflito sem revisá-la. Finalize a ativação reiniciando a shell, não o compositor.
 
 Uma materialização obrigatória continua pendente até a cópia em uso conferir

@@ -1,0 +1,4 @@
+Correção da aba Atualizações do Prism
+
+• O Prism não lista como pendência um pacote opcional cuja versão instalada já é mais nova que a versão disponível. A versão instalada é preservada.
+• Instale a Style-X 2.33.87-25 e reinicie a shell pelo Prism. Este lote mantém o suporte à instalação de aplicativos nativos e não inclui o X Games.
