@@ -37,7 +37,7 @@ def apply(payload, patch):
                     && !barWindow.canvasSuppressed && !barWindow.fullscreenHere
                 readonly property bool noticeBusy: barWindow.editHere || barWindow.carded || stage.cardPresent
                     || GlobalStates.wallpaperSelectorOpen || (controlCentreLoader.item?.present ?? false)
-                    || (spotlightLoader.item?.present ?? false) || (galleryLoader.item?.present ?? false)
+                    || (dockLoader.item?.applicationsPresent ?? false) || (galleryLoader.item?.present ?? false)
                     || (orbitLoader.item?.present ?? false)
 
                 AdaptiveNotifications {

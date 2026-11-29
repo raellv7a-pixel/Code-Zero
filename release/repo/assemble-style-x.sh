@@ -153,6 +153,7 @@ install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/r
 install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisQuickApps{Settings,Page}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"IrisAppMenu*.qml "$payload/ryokuPort/"
 install -m 644 -- "$root/ryoku/ui/AppPicker.qml" "$payload/ryokuPort/IrisAppPicker.qml"
 install -m 644 -- "$port/"IrisNetwork{Settings,Wifi,Bluetooth,Hotspot,Phone,IpEditor,Secret,Import,Vpn}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{PrivacySettings,WindowPrivacy,Streamer,StreamerApps,HotspotFirewall}.qml "$payload/ryokuPort/"
@@ -222,6 +223,12 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'IrisShortcutBinding 1.0 IrisShortcutBinding.qml' \
   'singleton IrisQuickAppsSettings 1.0 IrisQuickAppsSettings.qml' \
   'IrisQuickAppsPage 1.0 IrisQuickAppsPage.qml' \
+  'singleton IrisAppMenuStore 1.0 IrisAppMenuStore.qml' \
+  'IrisAppMenu 1.0 IrisAppMenu.qml' \
+  'IrisAppMenuActions 1.0 IrisAppMenuActions.qml' \
+  'IrisAppMenuTile 1.0 IrisAppMenuTile.qml' \
+  'singleton IrisAppMenuSettings 1.0 IrisAppMenuSettings.qml' \
+  'IrisAppMenuSettingsPage 1.0 IrisAppMenuSettingsPage.qml' \
   'IrisAppPicker 1.0 IrisAppPicker.qml' \
   'singleton IrisUpdateSettings 1.0 IrisUpdateSettings.qml' \
   'singleton IrisCodeZeroUpdates 1.0 IrisCodeZeroUpdates.qml' \
@@ -1204,7 +1211,7 @@ patch("prism/model/PrismModel.qml", [
      '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] },\n            { id: "appoverrides", groups: ["App overrides"] }'),
     ('groups: ["Mouse", "Trackpad", "Pointer", "Hot corners"]', 'groups: ["Mouse", "Trackpad", "Pointer", "Hot corners", "Touch gestures"]'),
     ("        for (const section of IrisOptions.sections) {",
-     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisPrivacySettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page])) {\n            if (section.available === false) continue"),
+     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisPrivacySettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page, IrisAppMenuSettings.page])) {\n            if (section.available === false) continue"),
     ("        let designPlaced = false\n", ""),
     ('''        for (const spec of IrisOptions.settings) {''', '''        const own = IrisOptions.settings.filter(spec => !root.designRowOf(spec)
             && !["language.ui", "time.format"].includes(spec.path)
@@ -1219,6 +1226,7 @@ patch("prism/model/PrismModel.qml", [
             && !IrisDesktopSettings.replaces(spec))
         for (const spec of own.concat(IrisShellSettings.rows, IrisDisplaySettings.rows, IrisDesktopSettings.rows,
                                       IrisDesktopLists.rows, IrisShortcutSettings.rows, IrisQuickAppsSettings.rows, IrisUpdateSettings.rows,
+                                      IrisAppMenuSettings.rows,
                                       IrisLockSettings.rows, IrisWallpaperSettings.rows, IrisPowerSettings.rows,
                                       IrisAnimationSettings.rows, IrisRecordingSettings.rows, IrisNetworkSettings.rows,
                                       IrisPrivacySettings.rows,
@@ -2812,6 +2820,7 @@ patch("style/IrisStyle.qml", [
 notifications = Path(sys.argv[2]).parent / "notifications"
 for overlay in ("service", "integration", "privacy"):
     runpy.run_path(str(notifications / (overlay + ".py")))["apply"](payload, patch)
+runpy.run_path(str(notifications.parent / "app-menu.py"))["apply"](payload, patch)
 
 hotspot_toggle = Path("modules/common/models/quickToggles/HotspotToggle.qml")
 hotspot_source = Path(sys.argv[2]).parents[1] / hotspot_toggle
@@ -2834,10 +2843,20 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "app-menu"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY
+
+# The Dock/Surround join is painted by the existing field variants, not a second QML surface.
+qsb_bin=$(command -v qsb6 || command -v qsb || printf '%s\n' /usr/lib/qt6/bin/qsb)
+[[ -x "$qsb_bin" ]] || fail 'Qt 6 Shader Tools (qsb) are required to build the Style-X chassis'
+field="$payload/$family_destination/field/IrisField"
+for variant in Plain Glow Leak Streak; do
+  defines=()
+  [[ $variant == Plain ]] || defines=(-D "FIELD_${variant^^}")
+  "$qsb_bin" --qt6 "${defines[@]}" -o "$field$variant.frag.qsb" "$field.frag"
+done
 
 # Normalize generated and source mtimes so identical checkouts give the same payload.
 epoch=$(stat -c %Y -- "$base/VERSION")

@@ -31,6 +31,9 @@ Não publique para o upstream da Ryoku e não mova `main`. Não use `ryoku updat
 
 **Dependências do mantenedor:** host Arch/CachyOS com as dependências da receita, `makepkg`, Git, GnuPG e `gh` autenticado com permissão de publicar no fork. O montador usa os objetos Git fixados em [`assemble-style-x.sh`](../release/repo/assemble-style-x.sh) nos clones `../iNiR` e `local/inir-hub`, não sua árvore de trabalho. Se necessário, aponte os clones via `RYOKU_STYLE_X_INIR` e `RYOKU_STYLE_X_INIR_HUB`. As demais entradas precisam corresponder aos hashes de [`style-x-inputs.tsv`](../release/repo/style-x-inputs.tsv). `SRCDEST` permite usar um cache de fontes; o publicador também aproveita arquivos válidos em `local/style-x-inputs`. Não substitua pinos ou hashes só para destravar um build.
 
+Para o piloto atual, `qt6-shadertools` fornece o `qsb` que recompila as
+quatro variantes do shader da moldura. É dependência de build, não de execução.
+
 A chave de produção tem fingerprint `E8837C21F19B66BCBE2101CB4953581BDC44A140`. Por padrão, o chaveiro de assinatura fica em `~/.local/share/code-zero/release-gnupg`. O mantenedor autoriza pelo **Pinentry**. Não execute o build como root, não copie a chave privada para o checkout, GitHub ou CI e não peça a senha no chat. A única chave que viaja no pacote é a [pública](../release/repo/style-x-pilot/release-key.asc).
 
 ## 3. Gerar e testar antes de publicar
@@ -78,6 +81,30 @@ cp tests/ui/style-x-special-workspaces.py "$lab/"
 python3 "$preview" exec python3 /preview/style-x-special-workspaces.py
 python3 "$preview" stop
 ```
+
+Para o Menu de Aplicativos, abra um Lab separado (`--workspace app-menu`):
+
+```bash
+python3 release/repo/qa/style-x-preview.py --workspace app-menu run --upstream --desktop-lab --dual-output --language pt_BR
+```
+
+Em outro terminal:
+
+```bash
+preview=release/repo/qa/style-x-preview.py
+lab=$(python3 "$preview" --workspace app-menu report | jq -r .scratch)
+cp tests/ui/style-x-{app-menu,media}.py "$lab/"
+for scenario in geometry launch organization themes; do
+    python3 "$preview" --workspace app-menu exec python3 /preview/style-x-app-menu.py "$scenario" || break
+done
+```
+
+As capturas ficam em `$lab/style-x-app-menu/`. A matriz enumera os temas da
+instância do Lab, alterna os estilos de controles em claro/escuro e exercita
+a Dock nas duas saídas. Revise as capturas: a comparação estrutural da
+geometria não substitui a inspeção visual da curva, do contraste e dos ícones.
+Um reinício da shell nesse Lab não comprova reinício do sistema nem uma
+atualização de pacote.
 
 Para Privacidade, Modo Streamer e Hotspot, siga a [matriz do Lab dedicada](style-x-privacy-hotspot.md#matriz-de-homologação). A prévia gráfica não acessa a rede do host; o aceite do firewall e do boot exige uma VM separada.
 

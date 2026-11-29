@@ -6,6 +6,10 @@ for finer detail.
 ## Unreleased
 
 ### Added
+- **Menu de Aplicativos da Style-X:** a Dock se expande ao tocar Super ou
+  clicar no botão de aplicativos. O catálogo abre em grade, com favoritos
+  independentes da Dock, pastas virtuais, categorias e busca com os atalhos já
+  existentes. No Prism, organize o menu ou restaure aplicativos ocultos.
 - QS Bar adds per-monitor workspace isolation (`isolateMonitors`), allowing
   multi-monitor setups to show only the workspaces assigned to each screen on its
   respective bar. The inactive screen dims its active workspace indicator to 72%

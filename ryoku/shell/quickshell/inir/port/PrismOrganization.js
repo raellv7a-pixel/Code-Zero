@@ -44,6 +44,7 @@ var chapters = [
             { id: "keyboard", name: "Keyboard", subtitle: "Choose layouts, key repeat and feedback when typing." },
             { id: "pointer", name: "Mouse & pointer", subtitle: "Tune the mouse, trackpad, cursor and hot corners." },
             { id: "shortcuts", name: "Keyboard shortcuts", subtitle: "Find, edit and add shortcuts for the desktop and your apps." },
+            { id: "appMenu", name: "App Menu", subtitle: "Choose how apps are shown, organize your favorites and restore hidden apps.", keywords: ["launcher", "menu de aplicativos"] },
             { id: "quickApps", name: "Quick Apps", subtitle: "Use custom shortcuts to show and hide your favourite apps.", keywords: ["special workspace", "scratchpad", "workspace especial"] },
             { id: "appoverrides", name: "App overrides", subtitle: "Set appearance for one app without changing the desktop defaults.", glyph: "tune" },
             { id: "dictation", name: "Dictation", subtitle: "Set up voice typing and its transcription engine.", tint: "teal" }
@@ -126,6 +127,7 @@ var playerGroups = ["Media Center"];
 var notificationGroups = ["Adaptive Notifications", "Banners", "Do Not Disturb", "Sound", "Apps"];
 var networkGroups = ["Wi-Fi", "Hotspot", "Ethernet", "Bluetooth", "VPN", "DNS", "Phone"];
 var privacyGroups = ["Streamer Mode", "Window protection"];
+var appMenuGroups = ["Browsing", "Organization", "App visibility"];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -159,7 +161,7 @@ function legacyGroups(page, group) {
 function groupOrder(page, group) {
     const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups
         : page === "player" ? playerGroups : page === "notifications" ? notificationGroups
-        : page === "connections" ? networkGroups : page === "privacy" ? privacyGroups : [];
+        : page === "connections" ? networkGroups : page === "privacy" ? privacyGroups : page === "appMenu" ? appMenuGroups : [];
     const index = groups.indexOf(group);
     return index < 0 ? groups.length : index;
 }

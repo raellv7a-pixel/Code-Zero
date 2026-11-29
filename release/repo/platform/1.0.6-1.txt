@@ -1,0 +1,8 @@
+## Novo Menu de Aplicativos da Style X
+
+- A própria **Dock** se expande para mostrar o catálogo. A moldura acompanha a cor da barra lateral em degradê, sem recorte na junção. A Ilha continua dedicada às informações e aos controles do sistema.
+- Abra pelo **botão de aplicativos da Dock** ou pela tecla **Super**. Navegue em grade ou lista, filtre por categoria ou comece a digitar para pesquisar. As ações, os comandos, a calculadora, a área de transferência, os emojis e a busca na web continuam no menu.
+- Fixe aplicativos e pastas, reorganize-os por arraste ou pelo menu de contexto e personalize a visualização. Os favoritos do menu são independentes dos aplicativos fixados na Dock.
+- Oculte aplicativos sem desinstalá-los. Em **Prism → Teclas e aplicativos → Menu de Aplicativos**, gerencie pastas, favoritos, visualização e aplicativos ocultos.
+
+Instale pelo **Prism → Atualizações do Code-Zero**. Se a etapa de configuração aparecer, revise **Ativar a abertura do menu com a tecla Super** antes de aplicar. Preserve os atalhos personalizados em caso de conflito; o botão da Dock não depende dessa etapa. Use a ação de recarregar a Shell oferecida pelo Prism ao terminar.

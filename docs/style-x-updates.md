@@ -38,6 +38,22 @@ reparar os pacotes, use o par compatível assinado, na mesma transação e sem
 desativar nenhuma verificação. Não volte a uma versão que recarrega pela
 rotina legada; o atualizador não faz downgrade.
 
+## Menu de Aplicativos
+
+Na Style-X, toque **Super** ou clique no botão de aplicativos da Dock para
+abrir o catálogo. Use as setas e **Enter** para navegar e abrir. Digitar
+inicia a busca; **Esc** limpa a consulta antes de fechar o menu.
+
+Para organizar, abra o menu de contexto de um aplicativo ou pasta (botão
+direito ou **Shift+F10**). Os favoritos do menu não alteram a Dock. Arraste
+um aplicativo sobre outro no catálogo para criar uma pasta virtual. Excluir
+a pasta não desinstala seus aplicativos.
+
+Em **Prism › Teclas e aplicativos › Menu de Aplicativos**, altere a grade ou
+lista, a ordem do catálogo, os favoritos e as pastas, ou restaure aplicativos
+ocultos. Ocultar é uma preferência visual do menu e da sua busca, não um
+bloqueio de execução nem uma alteração no arquivo do aplicativo.
+
 ## Para publicar
 
 **Mantenedores e sessões futuras:** sigam o [manual operacional de releases do Style-X](style-x-release-runbook.md). Ele define como testar o pacote exato no DP-2, promover o lote aprovado sem reconstruí-lo, verificar a versão instalada e recuperar a shell sem desativar assinaturas.

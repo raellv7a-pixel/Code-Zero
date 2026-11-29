@@ -2,13 +2,52 @@ local mod = "SUPER"
 
 local K = require("modules.rebind")
 
+local function shell_config()
+    local f = io.open((os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/ryoku/shell.json")
+    if not f then return "" end
+    local settings = f:read("a")
+    f:close()
+    return settings
+end
+
+local launcher = hl.dsp.exec_cmd("ryoku-shell launcher")
+local tap_armed = false
+
+-- A release can still match after the other key of a chord has been let go.
+-- Cancel on the next physical press, even when it does not match a bind.
+hl.on("input.keyboard.key", function(_code, _time, state)
+    if state == 1 then tap_armed = false end
+end)
+
+local function bind_launcher_tap(default)
+    local chord = K(default)
+    if chord ~= default then
+        hl.bind(chord, launcher)
+        return
+    end
+    hl.bind(chord, function() tap_armed = true end, { non_consuming = true })
+    hl.bind(chord, function()
+        if not tap_armed then return end
+        tap_armed = false
+        if shell_config():match('"barStyle"%s*:%s*"iris"') then
+            return hl.dispatch(launcher)
+        end
+    end, { release = true, non_consuming = true })
+end
+
+-- Pointer chords do not emit the keyboard event above.
+local function cancel_tap_then(dispatcher)
+    return function()
+        tap_armed = false
+        return hl.dispatch(dispatcher)
+    end
+end
+
 -- The Shima frame can ask before a window closes. Only route through the shell
 -- when that is switched on, so every other close stays a native dispatch with
 -- no process in the way (reading shell.json here costs no fork).
 local function close_active()
-    local f = io.open((os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/ryoku/shell.json")
-    local s = f and f:read("a") or ""
-    if f then f:close() end
+    local s = shell_config()
     local style = s:match('"barStyle"%s*:%s*"([^"]*)"') or "orpheus"
     if style == "iris" and s:find('"closeConfirm"%s*:%s*{[^{}]*"enabled"%s*:%s*true') then
         hl.exec_cmd("qs -c shell ipc call closeConfirm trigger")
@@ -132,7 +171,9 @@ hl.bind(K(mod .. " + ALT + E"),   owned_exec("kitty -e yazi"))                  
 hl.bind(K(mod .. " + J"),         owned_exec("ryotunes"))                         -- open X-Music (single-instance: a second press focuses it)
 
 -- Shell surfaces and tools
-hl.bind(K(mod .. " + Space"),     hl.dsp.global("ryoku:launcher"))                 -- open the app launcher
+hl.bind(K(mod .. " + Space"),     launcher)                                        -- open the app launcher
+bind_launcher_tap("Super_L")
+bind_launcher_tap("Super_R")
 hl.bind(K("ALT + Space"),         hl.dsp.global("ryoku:ask"))                      -- ask Rashin
 hl.bind(K(mod .. " + ALT + Space"), hl.dsp.exec_cmd("ryoku-summon Rashin flock -n -o /tmp/rashin-app.lock rashin-app")) -- Rashin app: the AI companion window (a second press focuses it)
 hl.bind(K(mod .. " + K"),         hl.dsp.exec_cmd("ryoku-shell cheatsheet"))          -- Kit, or the bar style's own cheatsheet
@@ -155,8 +196,8 @@ hl.bind(K(mod .. " + SHIFT + S"), hl.dsp.exec_cmd("ryoku-cmd-ryoshot")) -- scree
 hl.bind(K(mod .. " + SHIFT + C"), hl.dsp.exec_cmd("hyprpicker -a"))                 -- pick a color
 
 -- Move/resize with the mouse
-hl.bind(K(mod .. " + mouse:272"), hl.dsp.window.drag(),   { mouse = true })
-hl.bind(K(mod .. " + mouse:273"), hl.dsp.window.resize(), { mouse = true })
+hl.bind(K(mod .. " + mouse:272"), cancel_tap_then(hl.dsp.window.drag()),   { mouse = true })
+hl.bind(K(mod .. " + mouse:273"), cancel_tap_then(hl.dsp.window.resize()), { mouse = true })
 
 -- Workspaces. Super+N focuses the Nth workspace OF THE CURRENT DESKTOP (a
 -- desktop is a block of 10 workspace ids; see scripts/ryoku-workspace and the
@@ -171,8 +212,8 @@ hl.bind(K(mod .. " + H"),          hl.dsp.exec_cmd(ws_helper .. " hide"))       
 -- hand keyboard focus back to a visible window, or the next bar panel to close
 -- refocuses the hidden one and pops the scratchpad open with it.
 hl.bind(K(mod .. " + ALT + H"),    hl.dsp.exec_cmd(ws_helper .. " scratch"))       -- show or hide the scratchpad (special workspace)
-hl.bind(K(mod .. " + mouse_up"),   hl.dsp.focus({ workspace = "r-1" }))            -- previous workspace
-hl.bind(K(mod .. " + mouse_down"), hl.dsp.focus({ workspace = "r+1" }))            -- next workspace
+hl.bind(K(mod .. " + mouse_up"),   cancel_tap_then(hl.dsp.focus({ workspace = "r-1" }))) -- previous workspace
+hl.bind(K(mod .. " + mouse_down"), cancel_tap_then(hl.dsp.focus({ workspace = "r+1" }))) -- next workspace
 hl.bind(K(mod .. " + Prior"),         hl.dsp.focus({ workspace = "r-1" }))            -- Previous workspace
 hl.bind(K(mod .. " + Next"),          hl.dsp.focus({ workspace = "r+1" }))            -- Next workspace
 hl.bind(K(mod .. " + SHIFT + Prior"), hl.dsp.window.move({ workspace = "r-1" }))      -- Send window to previous
