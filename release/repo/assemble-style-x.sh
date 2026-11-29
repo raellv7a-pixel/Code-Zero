@@ -653,8 +653,8 @@ patch("stage/IrisStage.qml", [
 patch("components/IrisBubbleFace.qml", [
     ('String(NiriService.keyboardLayoutNames[NiriService.currentKeyboardLayoutIndex] ?? "")', "IrisWm.keyboardLayout"),
     ("(NiriService.allWorkspaces ?? []).filter", "IrisWm.allWorkspaces.filter"),
-    ("readonly property int count: Updates.count", "readonly property int count: IrisCodeZeroUpdates.available ? 1 : 0"),
-    ('root.kind === "updates" ? Updates.count : 0', 'root.kind === "updates" && IrisCodeZeroUpdates.available ? 1 : 0'),
+    ("readonly property int count: Updates.count", "readonly property int count: IrisCodeZeroUpdates.updateAvailable ? 1 : 0"),
+    ('root.kind === "updates" ? Updates.count : 0', 'root.kind === "updates" && IrisCodeZeroUpdates.updateAvailable ? 1 : 0'),
 ])
 patch("critical/IrisVerbs.qml", [
     ("NiriService.focusWorkspaceDown()", "IrisWm.focusWorkspaceDown()"),

@@ -128,6 +128,7 @@ var notificationGroups = ["Adaptive Notifications", "Banners", "Do Not Disturb",
 var networkGroups = ["Wi-Fi", "Hotspot", "Ethernet", "Bluetooth", "VPN", "DNS", "Phone"];
 var privacyGroups = ["Streamer Mode", "Window protection"];
 var appMenuGroups = ["Browsing", "Organization", "App visibility"];
+var updateGroups = ["Status", "Update preferences", "Release notes", "Configuration changes"];
 var displayAliases = {
     "Display arrangement": ["Screen"],
     "Colour & HDR": ["Colour"],
@@ -161,7 +162,8 @@ function legacyGroups(page, group) {
 function groupOrder(page, group) {
     const groups = page === "display" ? displayGroups : page === "capture" ? captureGroups
         : page === "player" ? playerGroups : page === "notifications" ? notificationGroups
-        : page === "connections" ? networkGroups : page === "privacy" ? privacyGroups : page === "appMenu" ? appMenuGroups : [];
+        : page === "connections" ? networkGroups : page === "privacy" ? privacyGroups
+        : page === "appMenu" ? appMenuGroups : page === "updates" ? updateGroups : [];
     const index = groups.indexOf(group);
     return index < 0 ? groups.length : index;
 }

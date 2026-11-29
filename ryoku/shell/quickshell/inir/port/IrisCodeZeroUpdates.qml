@@ -34,13 +34,28 @@ Singleton {
     property bool componentsApplied: false
     property string lastNotifiedTag: ""
     property real lastCheckedAt: 0
+    property real lastVerifiedAt: 0
 
     readonly property bool supported: helperPresent && release?.state !== "unsupported"
     readonly property bool available: release?.state === "available"
     readonly property bool busy: !probeDone || operation.length > 0
+    readonly property bool packageTask: operation === "transaction" || operation === "recover" || operation === "install"
+    readonly property real verifiedFraction: {
+        const step = root.progress;
+        return root.packageTask && ["download", "verified"].includes(step?.stage)
+            && Number.isInteger(step.completed) && Number.isInteger(step.total)
+            && step.total > 0 && step.completed >= 0 && step.completed <= step.total
+            ? step.completed / step.total : -1;
+    }
     readonly property bool v2: release?.schema === 2
     readonly property bool recoveryRequired: v2 && release.state === "recovery"
     readonly property var packageOperations: v2 ? (release.operations ?? []) : []
+    readonly property var nativeAppOperations: packageOperations.filter(entry => root.isNativeApp(entry.id))
+    readonly property var platformOperations: packageOperations.filter(entry => !root.isNativeApp(entry.id))
+    readonly property bool installChoicesOnly: v2 && nativeAppOperations.some(entry => entry.action === "install")
+        && packageOperations.every(entry => (!entry.required && entry.action === "blocked")
+            || (root.isNativeApp(entry.id) && !entry.required && entry.action === "install"))
+    readonly property bool updateAvailable: available && !installChoicesOnly
     readonly property var configuration: v2 ? (release.configuration ?? []) : []
     readonly property bool configurationAvailable: v2 && release.configurationAvailable === true
     readonly property bool canCheck: helperPresent && !busy && (!appliedVersion || restartPending)
@@ -49,10 +64,11 @@ Singleton {
     readonly property bool canInstall: !busy && available && (v2
         ? planReviewed && packageSelected && !packageBlocked : !appliedVersion)
     readonly property string installNote: {
-        if (planError) return planError;
         if (!planReviewed) return "";
         if (packageBlocked) return Translation.tr("A selected package change is blocked.");
-        if (!packageSelected) return Translation.tr("No package changes selected.");
+        if (!packageSelected) return installChoicesOnly
+            ? Translation.tr("Select the apps you want to install.")
+            : Translation.tr("No package changes selected.");
         return "";
     }
     readonly property bool configurationBlocked: configuration.some(entry => entry.required && entry.state === "conflict")
@@ -96,6 +112,8 @@ Singleton {
         if (checkError) return checkError;
         if (!helperPresent) return Translation.tr("The Style-X update helper is not installed.");
         if (release?.state === "unsupported") return Translation.tr("The signed release channel does not support this installation.");
+        if (available && installChoicesOnly)
+            return Translation.tr("Native apps are available to install. No system update is required.");
         if (v2 && available)
             return Translation.tr("Style-X installed: %1 · Code-Zero update: %2").arg(release.installed).arg(release.version);
         if (v2 && release.state === "current")
@@ -111,11 +129,10 @@ Singleton {
         const step = root.progress;
         switch (step?.stage) {
         case "download":
-            const count = Number.isInteger(step.completed) && Number.isInteger(step.total) && step.total > 0
-                ? Translation.tr("Downloading packages (%1 of %2)…").arg(step.completed).arg(step.total)
+        case "verified":
+            return root.verifiedFraction >= 0
+                ? Translation.tr("%1 of %2 packages verified").arg(step.completed).arg(step.total)
                 : Translation.tr("Downloading packages…");
-            return step.package ? count + "\n" + step.package : count;
-        case "verified": return Translation.tr("Package downloads verified.");
         case "prepare": return Translation.tr("Preparing the package transaction…");
         case "transaction": return Translation.tr("Applying package changes. Do not interrupt the update.");
         case "done": return Translation.tr("Package transaction finished.");
@@ -129,6 +146,17 @@ Singleton {
             if (["download", "verified", "prepare", "transaction", "done"].includes(step?.stage))
                 root.progress = step;
         } catch (e) {}
+    }
+
+    function isNativeApp(id: string): bool {
+        return /^code-zero-app-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
+    }
+
+    function packageTitle(entry: var): string {
+        if (!root.isNativeApp(entry.id)) return entry.name;
+        // Match the package naming convention without a second list of apps.
+        return entry.id.slice("code-zero-app-".length).split("-")
+            .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
     }
 
     function optionalIds(): var {
@@ -274,9 +302,9 @@ Singleton {
             if (recovering) root.setRelease(null);
         } else {
             root.transactionError = normal && code === 126
-                ? Translation.tr("Update authorization was cancelled.")
+                ? Translation.tr("Package authorization was cancelled.")
                 : root.errorText(recovering ? Translation.tr("Could not recover the package transaction.")
-                    : Translation.tr("Could not install the Style-X update."), error);
+                    : Translation.tr("Could not install the selected packages."), error);
         }
         root.planReviewed = false;
         root.beginRecheck();
@@ -330,6 +358,7 @@ Singleton {
             root.lastCheckedAt = Date.now();
             const checked = normal && code === 0 ? root.decode(output) : null;
             if (checked) {
+                if (checked.state !== "unsupported") root.lastVerifiedAt = root.lastCheckedAt;
                 root.setRelease(checked);
                 root.planError = "";
             } else {
@@ -392,12 +421,12 @@ Singleton {
     }
 
     function maybeNotify(): void {
-        if (!root.notifyEnabled || root.busy || !root.available || root.release.tag === root.lastNotifiedTag) return;
+        if (!root.notifyEnabled || root.busy || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
         if (!noticeDelay.running) noticeDelay.start();
     }
 
     function notify(): void {
-        if (!root.notifyEnabled || root.busy || !root.available || root.release.tag === root.lastNotifiedTag) return;
+        if (!root.notifyEnabled || root.busy || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
         // Keep the full notes as plain text in Prism. Banners only need a short excerpt.
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);

@@ -1,0 +1,7 @@
+Novo atualizador do Prism
+
+• A aba Atualizações abre no Status: versão instalada, última verificação válida e a próxima ação. Preferências, notas e alterações de configuração ficam em seções próprias.
+• A verificação mostra que há trabalho em andamento. O download mostra quantos pacotes já foram verificados, sem estimar o tempo restante nem inventar uma porcentagem durante a instalação. O indicador respeita a preferência de movimento reduzido.
+• O Prism já pode instalar apps nativos pelo canal assinado. Eles aparecerão desmarcados quando estiverem disponíveis. Nenhum app novo é incluído nesta versão; o X Games será lançado separadamente.
+
+Para instalar, abra Prism › Atualizações, verifique o plano e autorize a instalação. Ao terminar, use Reiniciar shell para abrir a nova interface sem reiniciar o Hyprland. Se você saltou versões, revise também as alterações de configuração do plano.

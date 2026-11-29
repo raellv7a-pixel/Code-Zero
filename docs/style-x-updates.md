@@ -4,9 +4,9 @@ O [canal assinado do Code-Zero](https://github.com/raellv7a-pixel/Code-Zero/rele
 
 ## Na shell
 
-Abra **Configurações › Atualizações**. A página mostra a versão instalada, consulta o canal e apresenta as notas da versão assinada. Por padrão, a consulta é feita a cada hora e uma notificação dá acesso à mesma página. É possível mudar a frequência ou desativar os avisos sem mexer na configuração de atualização do sistema.
+Abra **Configurações › Atualizações**. Em **Status**, o cartão mostra a situação da Style-X, a última verificação válida e a ação pertinente: verificar, recuperar uma instalação interrompida ou reiniciar a shell. Se houver pacotes disponíveis, revise o plano antes de clicar em **Instalar**. Durante o download, o progresso conta os pacotes já verificados; a consulta e a aplicação dos pacotes não exibem uma porcentagem estimada.
 
-**Instalar atualização** solicita autorização do sistema e aplica somente o plano exibido. Depois, **Reiniciar shell** aplica a interface sem logout e sem reiniciar o Hyprland. O canal não faz `pacman -Syu` nem altera `/etc/pacman.conf` ou o repositório local `[ryoku]`. O canal da plataforma pode incluir dependências ausentes no lote assinado; não baixa pacotes não declarados. Configurações pessoais são revisadas separadamente. É normal o piloto instalado ficar à frente da cópia no repositório local.
+**Preferências de atualização** reúne frequência das consultas e avisos. As notas da versão e a revisão de configurações pessoais ficam em seções próprias. **Instalar** solicita autorização e aplica somente o plano exibido; o canal não faz `pacman -Syu` nem altera `/etc/pacman.conf` ou o repositório local `[ryoku]`. **Reiniciar shell**, quando necessário, aplica a interface sem logout e sem reiniciar o Hyprland.
 
 Quem está na `2.33.87-11` precisa primeiro da ponte `2.33.87-12`. Reinicie a
 shell depois de instalar a ponte e consulte novamente no Prism: a
@@ -37,6 +37,10 @@ manual. A Style-X nunca troca para a versão embutida por conta própria. Para
 reparar os pacotes, use o par compatível assinado, na mesma transação e sem
 desativar nenhuma verificação. Não volte a uma versão que recarrega pela
 rotina legada; o atualizador não faz downgrade.
+
+## Aplicativos nativos
+
+Quando um lote assinado oferecer novos apps, **Aplicativos nativos** aparecerá em **Prism › Atualizações**. As opções começam desmarcadas. Selecione os apps desejados e revise as demais alterações do plano antes de autorizar. A instalação exclusiva de um app não exige reiniciar a shell.
 
 ## Menu de Aplicativos
 
