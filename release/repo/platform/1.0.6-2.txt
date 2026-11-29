@@ -1,0 +1,9 @@
+## Menu de Aplicativos da Style X: correção do plano
+
+Esta revisão entrega o mesmo Menu de Aplicativos da 1.0.6-1, com os mesmos pacotes. O plano permite conservar versões de teste mais novas de ryoku-desktop e ryoku-shell, sem downgrade.
+
+Em Prism → Manutenção → Atualizações, use Verificar. Se ryoku-desktop ou ryoku-shell aparecerem como Bloqueado, deixe-os desmarcados. Se você vem de uma versão anterior à Code-Zero 1.0.4-1 e esses itens aparecerem como Instalar ou Atualizar, marque-os para receber a base pública antes de instalar o menu na mesma transação. Quem já instalou a 1.0.6-1 não precisa reinstalar os pacotes.
+
+A Dock se expande para mostrar o catálogo com a moldura em degradê na junção da barra lateral. Abra pelo botão da Dock ou pela tecla Super. Organize favoritos e pastas, oculte aplicativos e ajuste a visualização em Prism → Teclas e aplicativos → Menu de Aplicativos. A busca e as ferramentas anteriores continuam disponíveis.
+
+Se aparecer a etapa Ativar a abertura do menu com a tecla Super, revise-a antes de aplicar. Preserve suas regras pessoais se houver um conflito. Ao terminar, recarregue somente a Shell pelo Prism.
