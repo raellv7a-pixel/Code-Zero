@@ -1,0 +1,6 @@
+Prism: aplicativos rápidos e proteção de janelas
+
+• Em Teclas e aplicativos → Aplicativos rápidos, selecione a janela real ao criar a regra. Isso evita que o app seja aberto no workspace comum quando ele informa um identificador diferente do que o Hyprland usa.
+• Em Sessão e segurança → Privacidade → Proteção de janelas, selecione uma janela do aplicativo para proteger todas as janelas com o mesmo ID, ou adicione uma regra só para o título inicial da janela escolhida. A proteção se aplica a capturas compatíveis.
+• Regras existentes, inclusive externas, não são reescritas. Se uma regra antiga não reconhecer a janela, edite o aplicativo rápido ou recrie a regra de privacidade usando a janela real.
+• Após instalar, use Reiniciar shell no Prism. Não é necessário reiniciar o Hyprland.

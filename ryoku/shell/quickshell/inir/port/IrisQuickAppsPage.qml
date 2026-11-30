@@ -80,7 +80,7 @@ Column {
         root.cancel();
         root.draft = Object.assign({}, record, { width: record.width || "", height: record.height || "" });
         root.suggestedClass = root.entryFor(record.desktopId)?.startupClass || record.desktopId.replace(/\.desktop$/, "");
-        root.inspect(false);
+        root.inspect();
     }
 
     function field(key: string, value: var): void {
@@ -99,26 +99,23 @@ Column {
         root.choosingApp = false;
         root.suggestedClass = app.startupClass || app.desktopId.replace(/\.desktop$/, "");
         root.draft = {
-            id: "", desktopId: app.desktopId, name: app.name, icon: app.icon, keys: "", windowClass: app.startupClass,
+            id: "", desktopId: app.desktopId, name: app.name, icon: app.icon, keys: "", windowClass: "",
             windowTitle: "", enabled: true, route: true, autostart: false, floating: false, width: "", height: "", replace: ""
         };
-        root.inspect(true);
+        root.showWindows = true;
+        root.inspect();
     }
 
     function setKeys(keys: string): void {
         if (!root.draft || keys === root.draft.keys) return;
         root.field("keys", keys);
         root.field("replace", "");
-        root.inspect(false);
+        root.inspect();
     }
 
-    function inspect(suggest: bool): void {
+    function inspect(): void {
         if (!root.draft) return;
-        const wanted = root.wantedInspection;
-        root.wantedInspection = {
-            id: root.draft.id, keys: root.draft.keys,
-            suggest: suggest || (wanted?.suggest === true && wanted.id === root.draft.id)
-        };
+        root.wantedInspection = { id: root.draft.id, keys: root.draft.keys };
         root.conflict = null;
         root.inspectError = "";
         root.replacementConfirmed = false;
@@ -149,13 +146,6 @@ Column {
             root.windows = (result.windows ?? []).filter(window => !!window.initialClass);
             root.conflict = result.conflict ?? null;
             root.replacementConfirmed = !!root.conflict?.token && root.draft?.replace === root.conflict.token;
-            if (request.suggest && root.draft && (!root.draft.windowClass || root.draft.windowClass === root.suggestedClass)) {
-                const candidates = [root.suggestedClass, root.draft.desktopId.replace(/\.desktop$/, "")];
-                const match = root.windows.find(window => candidates.includes(window.initialClass))
-                    ?? root.windows.find(window => candidates.some(candidate =>
-                        window.initialClass.toLowerCase() === candidate.toLowerCase() || window.class?.toLowerCase() === candidate.toLowerCase()));
-                if (match) root.field("windowClass", match.initialClass);
-            }
         } catch (e) {
             root.inspectError = Translation.tr("The desktop backend returned an invalid Quick Apps response.");
         }
@@ -233,7 +223,7 @@ Column {
     Connections {
         target: IrisQuickAppsSettings
         function onSaved(): void { root.cancel(); }
-        function onFailed(): void { if (root.draft) root.inspect(false); }
+        function onFailed(): void { if (root.draft) root.inspect(); }
     }
 
     PrismText {
@@ -469,7 +459,7 @@ Column {
                 tone: "quiet"
                 onClicked: {
                     root.showWindows = !root.showWindows;
-                    if (root.showWindows) root.inspect(false);
+                    if (root.showWindows) root.inspect();
                 }
             }
             PrismPill {
@@ -497,7 +487,7 @@ Column {
                     glyph: "refresh"
                     tone: "quiet"
                     enabled_: !root.inspecting
-                    onClicked: root.inspect(false)
+                    onClicked: root.inspect()
                 }
                 PrismPill {
                     text: Translation.tr("Open app to detect its window")

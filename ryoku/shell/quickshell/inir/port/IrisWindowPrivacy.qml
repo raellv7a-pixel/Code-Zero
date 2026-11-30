@@ -29,7 +29,6 @@ Column {
         .filter(entry => !entry.noDisplay && entry.id && !entry.runInTerminal)
         .map(entry => ({
             desktopId: entry.id.endsWith(".desktop") ? entry.id : entry.id + ".desktop",
-            appId: entry.startupClass || entry.id.replace(/\.desktop$/, ""),
             name: entry.name || entry.id,
             icon: entry.icon || "",
             iconSource: AppSearch.resolveIcon(entry.icon, "application-x-executable")
@@ -263,7 +262,7 @@ Column {
 
     Flow {
         width: root.width
-        visible: root.picker === "" && root.chosenApp === null && root.initialized
+        visible: root.picker === "" && root.initialized
         spacing: PrismTheme.dp(6)
         PrismPill {
             glyph: "apps"
@@ -298,37 +297,11 @@ Column {
             apps: root.installed
             onPicked: desktopId => {
                 root.chosenApp = root.installed.find(app => app.desktopId === desktopId) ?? null;
-                root.picker = "";
+                root.picker = "windows";
+                root.request(["windows"]);
             }
             onDismissed: root.picker = ""
         }
-    }
-
-    PrismText {
-        visible: root.chosenApp !== null
-        width: root.width
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: root.chosenApp?.name ?? ""
-    }
-    PrismText {
-        visible: root.chosenApp !== null
-        width: root.width
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: PrismTheme.ink2
-        text: !root.chosenApp ? "" : root.duplicate(root.chosenApp.appId, "", false) === "external"
-            ? Translation.tr("An external rule already declares this exact exclusion.")
-            : root.duplicate(root.chosenApp.appId, "", false) === "managed"
-                ? Translation.tr("This app already has a managed rule.")
-                : Translation.tr("Add a rule for every window of this app.")
-    }
-    PrismPill {
-        visible: root.chosenApp !== null
-        text: Translation.tr("Add rule")
-        glyph: "add"
-        enabled_: root.editable && !!root.chosenApp && !root.duplicate(root.chosenApp.appId, "", false)
-        onClicked: root.request(["add-app", root.chosenApp.appId, root.chosenApp.desktopId])
     }
 
     Column {
@@ -338,16 +311,30 @@ Column {
         PrismText {
             width: parent.width
             visible: root.canEdit
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: PrismTheme.ink2
-            text: Translation.tr("A window rule also covers future windows from the same app that open with the same title.")
+            text: root.chosenApp
+                ? Translation.tr("Choose an open window of %1 to protect every window with its app ID.").arg(root.chosenApp.name)
+                : Translation.tr("A window rule also covers future windows from the same app that open with the same title.")
         }
-        PrismPill {
-            glyph: "refresh"
-            tone: "quiet"
-            text: Translation.tr("Refresh windows")
-            enabled_: !root.busy
-            onClicked: root.request(["windows"])
+        Flow {
+            width: parent.width
+            spacing: PrismTheme.dp(6)
+            PrismPill {
+                glyph: "refresh"
+                tone: "quiet"
+                text: Translation.tr("Refresh windows")
+                enabled_: !root.busy
+                onClicked: root.request(["windows"])
+            }
+            PrismPill {
+                visible: root.chosenApp !== null
+                glyph: "open_in_new"
+                tone: "quiet"
+                text: Translation.tr("Open app to detect its window")
+                onClicked: Quickshell.execDetached(["gtk-launch", "--", root.chosenApp.desktopId])
+            }
         }
         PrismText {
             width: parent.width
@@ -366,7 +353,8 @@ Column {
                 id: windowRow
                 required property var modelData
                 readonly property var entry: root.desktopEntry(modelData.appId, "")
-                readonly property string duplicate: root.duplicate(modelData.appId, modelData.initialTitle, true)
+                readonly property bool wholeApp: root.chosenApp !== null
+                readonly property string duplicate: root.duplicate(modelData.appId, wholeApp ? "" : modelData.initialTitle, !wholeApp)
                 width: ListView.view.width
                 height: PrismTheme.dp(62)
                 spacing: PrismTheme.dp(8)
@@ -393,8 +381,8 @@ Column {
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: PrismTheme.ink2
-                        visible: !!windowRow.entry?.name
-                        text: windowRow.entry?.name ?? ""
+                        visible: windowRow.wholeApp || !!windowRow.entry?.name
+                        text: windowRow.wholeApp ? windowRow.modelData.appId : (windowRow.entry?.name ?? "")
                     }
                     PrismText {
                         width: parent.width
@@ -409,16 +397,19 @@ Column {
                     glyph: windowRow.duplicate ? "check" : "add"
                     tone: "quiet"
                     text: windowRow.duplicate === "external" ? Translation.tr("External rule")
-                        : windowRow.duplicate === "managed" ? Translation.tr("Managed rule") : Translation.tr("Add rule")
+                        : windowRow.duplicate === "managed" ? Translation.tr("Managed rule")
+                        : Translation.tr(windowRow.wholeApp ? "Protect this app" : "Add rule")
                     enabled_: root.editable && !!windowRow.modelData.appId && !windowRow.duplicate
-                    onClicked: root.request(["add-window", windowRow.modelData.id])
+                    onClicked: root.request(windowRow.wholeApp
+                        ? ["add-app", windowRow.modelData.appId, root.chosenApp.desktopId]
+                        : ["add-window", windowRow.modelData.id])
                 }
             }
         }
     }
 
     PrismPill {
-        visible: root.picker !== "" || root.chosenApp !== null
+        visible: root.picker !== ""
         tone: "quiet"
         text: Translation.tr("Cancel")
         enabled_: !root.busy

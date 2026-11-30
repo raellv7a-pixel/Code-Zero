@@ -1,6 +1,9 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Prism uses the real window identity for Quick Apps and capture protection.**
+  Select a running window instead of relying on an installed app's metadata,
+  which can differ from the identity the compositor sees.
 - **Prism recognizes Hyprland rules written outside Code-Zero.** Window
   protection distinguishes config declarations from the effective status of
   open windows. Quick Apps lists external special-workspace routes separately
