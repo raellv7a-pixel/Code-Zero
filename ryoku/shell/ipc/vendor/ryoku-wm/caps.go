@@ -21,6 +21,7 @@ const (
 	CapWorkspaceFullscreenState Capability = "workspaceFullscreenState"
 	CapWindowGeometry           Capability = "windowGeometry"
 	CapFocusHistory             Capability = "focusHistory"
+	CapMoveWindowWithoutFollow  Capability = "moveWindowWithoutFollow"
 	CapWindowRules              Capability = "windowRules"
 	CapWindowPrivacy            Capability = "windowPrivacy"
 	CapLayerRules               Capability = "layerRules"
@@ -122,6 +123,7 @@ func All() []Capability {
 	return []Capability{
 		CapWorkspaces, CapSpecialWorkspace, CapQuickApps, CapWorkspaceMoveToOutput,
 		CapWindowWorkspaceMap, CapWorkspaceFullscreenState, CapWindowGeometry, CapFocusHistory,
+		CapMoveWindowWithoutFollow,
 		CapWindowRules, CapWindowPrivacy, CapLayerRules, CapSubmap, CapGlobalShortcuts,
 		CapFocusGrab, CapWorkspaceSlideStyle,
 		CapScreenShader, CapPlugins, CapLiveConfigEval, CapConfigReload,

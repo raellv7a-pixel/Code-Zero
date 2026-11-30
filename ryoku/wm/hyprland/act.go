@@ -82,7 +82,14 @@ func runAct(args []string) error {
 		if err != nil {
 			return err
 		}
-		return dispatch(`hl.dsp.window.move({ workspace = ` + luaStr(ws) + `, window = ` + luaStr("address:"+id) + ` })`)
+		var follow string
+		if len(rest) > 2 {
+			if len(rest) != 3 || rest[2] != "--no-follow" {
+				return fmt.Errorf("act %s: expected optional --no-follow", action)
+			}
+			follow = ", follow = false"
+		}
+		return dispatch(`hl.dsp.window.move({ workspace = ` + luaStr(ws) + `, window = ` + luaStr("address:"+id) + follow + ` })`)
 
 	case wm.ActionWindowSummon:
 		title, err := arg(rest, 0, "window title")

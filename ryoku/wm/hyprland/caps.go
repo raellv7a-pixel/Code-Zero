@@ -34,6 +34,7 @@ var capsManifest = []wm.Capability{
 	wm.CapWorkspaceFullscreenState,
 	wm.CapWindowGeometry,
 	wm.CapFocusHistory,
+	wm.CapMoveWindowWithoutFollow,
 	wm.CapWindowRules,
 	wm.CapLayerRules,
 	wm.CapSubmap,

@@ -30,6 +30,7 @@ Singleton {
         workspaceFullscreenState: false,
         windowGeometry: false,
         focusHistory: false,
+        moveWindowWithoutFollow: false,
         windowRules: false,
         windowPrivacy: false,
         layerRules: false,
@@ -415,7 +416,12 @@ Singleton {
         return k;
     }
 
-    function moveWindowToWorkspace(id, ws) { root._act("window.moveToWorkspace", "workspaces", [String(id), root._wsId(ws)]); }
+    function moveWindowToWorkspace(id, ws, follow) {
+        const args = [String(id), root._wsId(ws)];
+        if (follow === false)
+            args.push("--no-follow");
+        root._act("window.moveToWorkspace", follow === false ? "moveWindowWithoutFollow" : "workspaces", args);
+    }
 
     function focusWorkspace(ws) { root._act("workspace.focus", "workspaces", [root._wsId(ws)]); }
     function cycleWorkspace(delta) { root._act("workspace.cycle", "workspaces", [String(delta)]); }
