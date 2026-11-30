@@ -15,6 +15,8 @@ Singleton {
     readonly property var caps: Wm.caps
     readonly property bool workspaceActions: root.ready && root.caps.workspaces
     readonly property bool windowWorkspaceMap: root.ready && root.caps.windowWorkspaceMap
+    readonly property bool desktopOrbit: root.windowWorkspaceMap && root.caps.windowGeometry === true
+        && root.workspaceModel === "fixed"
     readonly property bool moveWindowWithoutFollow: root.workspaceActions
         && root.caps.moveWindowWithoutFollow === true
     readonly property bool nativeOverview: root.ready && root.caps.nativeOverview

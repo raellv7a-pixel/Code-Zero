@@ -98,6 +98,10 @@ cp -a -- "$family" "$payload/$family_destination"
 port="$root/ryoku/shell/quickshell/inir/port"
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "${port%/port}/patches/style-x-orbit.patch" > /dev/null ||
   fail 'could not apply the Style-X Orbit port'
+install -m 644 -- "$port/orbit/"*.qml "$payload/$family_destination/orbit/"
+for view in IrisDesktopOrbit OrbitGrid OrbitWorkspace OrbitWindow OrbitCapture; do
+  printf '%s 1.0 %s.qml\n' "$view" "$view" >> "$payload/$family_destination/orbit/qmldir"
+done
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/shelf.patch" > /dev/null ||
   fail 'could not apply the Style-X Shelf port'
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/vitals.patch" > /dev/null ||
@@ -507,6 +511,17 @@ patch("bar/island/IslandWorkspaces.qml", [
     ("implicitWidth: Math.round(58 * strip.d)", "implicitWidth: visible ? Math.round(58 * strip.d) : 0"),
 ], replace_service=True)
 patch("bar/IrisBar.qml", [
+    ("sourceComponent: IrisOrbit { screen: barWindow.screen }",
+     "sourceComponent: IrisWm.desktopOrbit ? desktopOrbit : stripOrbit"),
+    ("                IrisBanners {\n",
+     '''                Component { id: desktopOrbit; IrisDesktopOrbit { screen: barWindow.screen } }
+                Component { id: stripOrbit; IrisOrbit { screen: barWindow.screen } }
+
+                IrisBanners {
+'''),
+    ("NiriService.inOverview && barWindow.fullscreenHere\n                    && barWindow.takesKeys && !CompositorConfig.overviewTopTakesKeys",
+     '''barWindow.fullscreenHere && ((IrisWm.desktopOrbit && (orbitLoader.item?.present ?? false))
+                    || (IrisWm.inOverview && barWindow.takesKeys && !CompositorConfig.overviewTopTakesKeys))'''),
     ('''                // An outbound Shelf drag must be able to reach the application below this layer.
                 mask: Shelf.draggingOut || barWindow.canvasSuppressed || barWindow.carded ? emptyRegion''',
      '''                readonly property bool bubbleGrabHere: IrisState.bubbleGripScreen === barWindow.hostedOutput
@@ -716,6 +731,40 @@ patch("orbit/IrisOrbit.qml", [
     onVisibleChanged: if (!visible) root.query = ""
 '''),
 ], port_import=False)
+patch("IrisConfigSchema.qml", [
+    ('''    property JsonObject orbit: JsonObject {
+        property bool enable: false''', '''    property JsonObject orbit: JsonObject {
+        property bool enable: true
+        property string previewMode: "balanced"'''),
+], port_import=False)
+defaults_file = payload / "defaults/config.json"
+defaults = json.loads(defaults_file.read_text())
+defaults["iris"]["orbit"].update(enable=True, previewMode="balanced")
+defaults_file.write_text(json.dumps(defaults, ensure_ascii=False, indent=4) + "\n")
+
+orbit_options = family / "settings/IrisOptions.qml"
+orbit_text = orbit_options.read_text()
+hidden_on_desktop = {"previewAge", "peek", "showRecent", "recentCount", "showActions", "thumbSize", "scroll", "keys"}
+orbit_rows = []
+for row in orbit_text.splitlines(keepends=True):
+    if 'section: "orbit"' in row:
+        path = re.search(r'path: "iris\.orbit\.(\w+)"', row)
+        if path and path[1] == "enable":
+            row = row.replace("fallback: false", "fallback: true")
+        if path and path[1] in hidden_on_desktop and "showIf:" not in row:
+            row = row.replace('section: "orbit",', 'section: "orbit", showIf: () => !IrisWm.desktopOrbit,')
+        if path and path[1] == "previews":
+            orbit_rows.append(row)
+            row = '''        { section: "orbit", group: "Orbit", label: "Preview mode",
+            description: "Inactive workspaces use stills. All captures stop when Orbit closes.",
+            path: "iris.orbit.previewMode", kind: "choice", fallback: "balanced",
+            showIf: () => IrisWm.desktopOrbit, visibleWhen: "iris.orbit.previews",
+            choices: [{label:"Static",value:"static",glyph:"image"},
+                {label:"Balanced (10–15 FPS)",value:"balanced",glyph:"slow_motion_video"},
+                {label:"Live (up to 30 FPS)",value:"live",glyph:"motion_photos_on"}] },
+'''
+    orbit_rows.append(row)
+orbit_options.write_text("".join(orbit_rows).replace("import qs.services\n", "import qs.services\nimport qs.ryokuPort\n", 1))
 patch("services/Battery.qml", [
     ('Config.options?.battery?.chargeLimit?.enable ?? false', 'false'),
     ('Config.options?.battery?.low ?? 20', 'IrisShellSettings.batteryAlerts.warningPercent ?? 25'),
@@ -2812,7 +2861,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "window-privacy", "app-menu", "voice-bubble", "voice-island", "voxtype"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "window-privacy", "app-menu", "voice-bubble", "voice-island", "voxtype", "orbit"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

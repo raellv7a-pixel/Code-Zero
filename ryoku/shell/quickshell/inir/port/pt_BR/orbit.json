@@ -1,0 +1,14 @@
+{
+  "Active": "Ativo",
+  "Balanced (10–15 FPS)": "Equilibrado (10–15 FPS)",
+  "Close Orbit": "Fechar Órbita",
+  "Drag a window to another workspace": "Arraste uma janela para outra área de trabalho",
+  "Inactive workspaces use stills. All captures stop when Orbit closes.": "Áreas inativas usam imagens estáticas. Todas as capturas param ao fechar a Órbita.",
+  "Live (up to 30 FPS)": "Ao Vivo (até 30 FPS)",
+  "No workspaces available": "Nenhuma área de trabalho disponível",
+  "Preview mode": "Modo de pré-visualização",
+  "Special": "Especial",
+  "Special workspace": "Área de trabalho especial",
+  "Static": "Estático",
+  "↑ ↓ workspaces · Tab windows · ↵ open · Esc close": "↑ ↓ áreas de trabalho · Tab janelas · ↵ abrir · Esc fechar"
+}
