@@ -91,7 +91,7 @@ sudo "$helper" local-seed /caminho/base.czupdate
 ## Fluxo de desenvolvimento
 
 1. Fixe o commit a testar. Tenha `makepkg`, `bubblewrap`, toolchain e pins/cache locais de Style X: `RYOKU_STYLE_X_INIR`, `RYOKU_STYLE_X_INIR_HUB` e `SRCDEST`. A compilação usa as receitas oficiais sem rede.
-2. Gere uma vez com `CODE_ZERO_DEVELOPMENT_KEY=IMPRESSAO_DIGITAL release/repo/build-style-x-development.sh SHA release/repo/platform/1.0.9-5.json /caminho/teste.czupdate 'Resumo das mudanças'`. Passe o plano correspondente à base alvo. O padrão compila piloto e daemon; nomes explícitos ao final limitam a compilação.
+2. Gere uma vez com `CODE_ZERO_DEVELOPMENT_KEY=IMPRESSAO_DIGITAL release/repo/build-style-x-development.sh SHA release/repo/platform/1.0.9-6.json /caminho/teste.czupdate 'Resumo das mudanças'`. Passe o plano correspondente à base alvo. O padrão compila piloto e daemon; nomes explícitos ao final limitam a compilação.
 3. No Lab, importe em **Pacotes locais** ou use `code-zero-update local-plan /caminho/teste.czupdate`. Guarde o `digest` da prévia. Valide instalação, reabertura da Shell e rollback usando esse mesmo arquivo.
 4. Só depois de autorização explícita para o destino real, leve o **mesmo arquivo** e confira o digest homologado. O Prism pede autenticação apenas para instalar. Em automação, calcule `planDigest` no destino, pois ele depende do estado instalado:
 

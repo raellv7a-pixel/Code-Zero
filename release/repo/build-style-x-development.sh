@@ -5,7 +5,7 @@ umask 022
 
 usage() {
     echo 'Uso: build-style-x-development.sh SHA BASELINE.json SAÍDA.czupdate NOTAS [PACOTE...]'
-    echo 'BASELINE.json é o plano da instalação alvo, por exemplo release/repo/platform/1.0.9-5.json.'
+    echo 'BASELINE.json é o plano da instalação alvo em release/repo/platform/.'
     echo 'Padrão: ryoku-style-x-pilot e ryoku-shell. RYOKU_STYLE_X_INIR, RYOKU_STYLE_X_INIR_HUB e SRCDEST usam apenas caches locais.'
     echo 'Para instalar o mesmo arquivo depois da homologação: code-zero-update local-plan ARQUIVO; pkexec /usr/bin/code-zero-update local-install ARQUIVO SHA256 PLANO.'
 }

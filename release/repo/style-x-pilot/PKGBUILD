@@ -1,7 +1,7 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=31
+pkgrel=32
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
