@@ -1,6 +1,7 @@
 import QtQml
 import Quickshell
 import Quickshell.Io
+import Ryoku.Wm.Hyprland
 import qs
 import qs.services
 import qs.services.deferred
@@ -10,6 +11,13 @@ IpcHandler {
     id: root
     target: "shell"
     readonly property QtObject settings: IrisRyokuSettingsState
+
+    // The pilot replaces the shell that normally registers this Hyprland bind.
+    readonly property QtObject overviewShortcut: GlobalShortcutBridge {
+        name: "overview"
+        description: Translation.tr("Toggle the workspace overview on the active monitor")
+        onShortcutPressed: root.runFamilyVerb("taskview")
+    }
 
     Component.onCompleted: {
         IrisCodeZeroUpdates.start();
