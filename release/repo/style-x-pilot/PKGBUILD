@@ -1,7 +1,7 @@
 # Optional Code-Zero pilot. Build from this checkout; installation never fetches source.
 pkgname=ryoku-style-x-pilot
 pkgver=2.33.87
-pkgrel=27
+pkgrel=28
 pkgdesc='Optional Style-X shell runtime for Code-Zero on Hyprland'
 arch=('x86_64')
 url='https://github.com/raellv7a-pixel/Code-Zero'
@@ -35,7 +35,8 @@ if [[ ${RYOKU_STYLE_X_BRIDGE:-0} != 1 ]]; then
     depends+=('pacman' 'libalpm.so')
 fi
 if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 0 ]]; then
-    depends+=('ryoku-desktop>=1:1.1.1.r6235.g3f4f6ee.czlab-10')
+    depends+=('ryoku-desktop>=1:1.1.1.r6235.g3f4f6ee.czlab-10'
+              'ryoku-desktop-hyprland>=1:1.1.1.r6235.g3f4f6ee.czlab-9')
     optdepends=('ufw: CachyOS hotspot firewall diagnostics' 'iptables-nft: supported UFW backend' 'nftables: inspect NetworkManager hotspot NAT' 'networkmanager: managed Wi-Fi hotspot' 'iproute2: inspect hotspot routing' 'voxtype: voice transcription and microphone feedback in Style-X')
 fi
 makedepends=('git' 'jq' 'patch' 'rsync' 'unzip' 'gcc' 'pkgconf')

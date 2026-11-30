@@ -1,0 +1,5 @@
+Hotfix do Prism: regras externas do Hyprland
+
+• Em Sessão e segurança → Privacidade → Proteção de janelas, o Prism volta a reconhecer regras de exclusão de captura escritas na configuração do Hyprland, mesmo com o aplicativo fechado. Para janelas abertas, o painel mostra também o estado efetivo informado pelo compositor. Regras geradas dinamicamente por Lua podem não aparecer na lista.
+• Em Teclas e aplicativos → Aplicativos rápidos, as regras externas que enviam janelas para workspaces especiais aparecem separadas dos aplicativos gerenciados. O Prism não reescreve esses arquivos nem cria ou substitui atalhos para essas regras.
+• Após instalar, use Reiniciar shell no Prism. Não é preciso reiniciar o Hyprland para usar a nova lista. O comportamento do VoxType não mudou.
