@@ -1,6 +1,9 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X grows the Island itself for administrator authorization.** The form
+  follows the Island's material and shape, reports the result in place and
+  returns to the previous activity without a separate panel.
 - **Style-X asks for administrator authorization in the Island.** It shows the
   requesting application and action, focuses a star-masked password field, and
   uses the configured notification sound. An incorrect password can be retried

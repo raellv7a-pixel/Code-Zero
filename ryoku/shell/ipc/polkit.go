@@ -147,6 +147,7 @@ type polkitFrame struct {
 	Error     string `json:"error"`
 	Prompt    string `json:"prompt"`
 	Echo      bool   `json:"echo"`
+	Result    string `json:"result,omitempty"`
 	// Fingerprint narrates pam_fprintd's own PAM messages to the reader
 	// animation: "" none, "scanning" a finger is being read, "fail" no match.
 	Fingerprint string `json:"fingerprint"`
@@ -300,11 +301,12 @@ func (a *polkitAgent) BeginAuthentication(actionID, message, iconName string, de
 	a.publishLocked()
 	a.mu.Unlock()
 
+	result := "failed"
 	defer func() {
 		a.mu.Lock()
 		if a.current == p {
 			a.current = nil
-			a.state = polkitFrame{}
+			a.state = polkitFrame{RequestID: a.state.RequestID, Result: result}
 			a.publishLocked()
 		}
 		a.mu.Unlock()
@@ -313,12 +315,14 @@ func (a *polkitAgent) BeginAuthentication(actionID, message, iconName string, de
 	for attempt := range polkitMaxAttempts {
 		ok, cancelled, err := a.converse(username, cookie, p)
 		if cancelled {
+			result = "cancelled"
 			return dbus.NewError(polkitErrorCancelled, []interface{}{polkitCancelled})
 		}
 		if err != nil {
 			log.Printf("ryoku-shell: polkit conversation: %v", err)
 		}
 		if ok {
+			result = "success"
 			return nil
 		}
 		if attempt < polkitMaxAttempts-1 {

@@ -186,7 +186,7 @@ install -m 644 -- "$native_wall/Singletons/"{Motion.qml,qmldir,OverviewBackdropC
 install -d -- "$payload/ryokuPort/nativeWallpaper/skwd"
 install -m 644 -- "$native_wall/skwd/"* "$payload/ryokuPort/nativeWallpaper/skwd/"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Polkit.qml" "$payload/ryokuPort/RyokuPolkit.qml"
-install -m 644 -- "$port/IrisPolkitIsland.qml" "$payload/ryokuPort/"
+install -m 644 -- "$port/"{IrisPolkitIsland.qml,IrisPolkitPresentation.qml,PolkitContour.js} "$payload/ryokuPort/"
 install -m 755 -- "$root/ryoku/wm/hyprland/style-x-launch.py" "$payload/launch"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/SessionActions.qml" "$payload/ryokuPort/RyokuSessionActions.qml"
 printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
@@ -195,6 +195,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton RyokuRecorder 1.0 RyokuRecorder.qml' \
   'singleton RyokuPolkit 1.0 RyokuPolkit.qml' \
   'IrisPolkitIsland 1.0 IrisPolkitIsland.qml' \
+  'singleton IrisPolkitPresentation 1.0 IrisPolkitPresentation.qml' \
   'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
   'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
@@ -808,7 +809,7 @@ patch("ShellIrisPanelsImpl.qml", [
         identifier: "irisPolkit"
         extraCondition: Config.options?.iris?.modules?.polkit ?? true
         component: IrisPolkit {}
-    }''', '''    IrisPolkitIsland {}'''),
+    }''', ""),
 ], port_import=True)
 patch("services/Idle.qml", [
     ("if (!inhibit) _startSwayidleDelayed.start()", 'if (!inhibit && Quickshell.env("RYOKU_SHIMA_MANAGED") !== "1") _startSwayidleDelayed.start()'),
@@ -2788,6 +2789,7 @@ for overlay in ("service", "integration", "privacy"):
 runpy.run_path(str(notifications.parent / "app-menu.py"))["apply"](payload, patch)
 for overlay in ("voice-bubble", "voice-island"):
     runpy.run_path(str(notifications.parent / (overlay + ".py")))["apply"](payload, patch)
+runpy.run_path(str(notifications.parent / "polkit-island.py"))["apply"](payload, patch)
 
 hotspot_toggle = Path("modules/common/models/quickToggles/HotspotToggle.qml")
 hotspot_source = Path(sys.argv[2]).parents[1] / hotspot_toggle

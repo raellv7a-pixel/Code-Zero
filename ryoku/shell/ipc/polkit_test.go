@@ -188,6 +188,27 @@ func TestPolkitCancelReportsDismissalToAuthority(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("cancelling did not end the authentication")
 	}
+	if a.state.Active || a.state.Result != "cancelled" || a.state.RequestID == 0 {
+		t.Fatalf("dismissal left incorrect presentation state: %+v", a.state)
+	}
+}
+
+func TestPolkitReportsAuthoritativeTerminalResult(t *testing.T) {
+	uid := uint32(os.Getuid())
+	identities := []polkitIdentity{
+		{Kind: "unix-user", Details: map[string]dbus.Variant{"uid": dbus.MakeVariant(uid)}},
+	}
+	for _, tc := range []struct{ wire, state string }{{"SUCCESS", "success"}, {"FAILURE", "failed"}} {
+		t.Run(tc.state, func(t *testing.T) {
+			useFakeHelper(t, fakePolkitHelper(t, "read u\nread c\nprintf '"+tc.wire+"\\n'\n"))
+			a := &polkitAgent{}
+			result := a.BeginAuthentication("update", "Authorize update", "", nil, "cookie", identities)
+			if (result == nil) != (tc.state == "success") || a.state.Active ||
+				a.state.RequestID == 0 || a.state.Result != tc.state || a.state.Prompt != "" || a.state.Message != "" {
+				t.Fatalf("outcome %v, presentation state %+v, want %s", result, a.state, tc.state)
+			}
+		})
+	}
 }
 
 // pam_fprintd narrates the scan through PAM messages; the agent surfaces a

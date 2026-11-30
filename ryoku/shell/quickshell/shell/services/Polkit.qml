@@ -34,6 +34,7 @@ Singleton {
     readonly property string sockPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/ryoku-shell.sock"
 
     signal requestStarted()
+    signal finished(result: string)
     // Clear input on a new PAM question, not on status from the same question.
     signal refreshed()
 
@@ -47,6 +48,8 @@ Singleton {
             const newPrompt = active && (newRequest || (requestId
                 ? root.promptId !== promptId
                 : root.prompt !== (f.prompt || "") || root.error !== (f.error || "")));
+            if (!active && root.active && requestId && requestId === root.requestId && f.result)
+                root.finished(f.result);
             root.requestId = requestId;
             root.promptId = promptId;
             root.actionId = f.actionId || "";
