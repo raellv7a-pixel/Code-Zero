@@ -1,0 +1,7 @@
+Transcrição de voz na Style X
+
+• Abra Prism → Transcrição de voz para escolher modelos e configurar o microfone, idioma, saída e privacidade. A integração usa o VoxType instalado separadamente e foi testada com a versão 1.3.2. Sem o VoxType, a Shell continua funcionando.
+• Use um atalho nativo do Hyprland para segurar e falar ou pressionar para iniciar e parar. Para atribuí-lo, desative a captura de teclado do VoxType no Prism e escolha uma combinação livre.
+• A Ilha indica escuta, processamento e conclusão sem tirar o foco do aplicativo. Em caso de erro, clique no indicador para abrir o diagnóstico. A Ilha não exibe o texto transcrito.
+• Ative a Bolha Ditado em Área de trabalho e painéis → Bolhas e Cartões para ter controles rápidos. O ditado funciona mesmo com a Bolha desativada.
+• A atualização instala o piloto e o supervisor juntos. Use Reiniciar shell no Prism quando solicitado. O X Games continua disponível como aplicativo opcional, desmarcado por padrão.

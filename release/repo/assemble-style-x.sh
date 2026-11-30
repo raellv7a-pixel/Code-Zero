@@ -149,6 +149,10 @@ cp -a -- "$root/ryoku/shell/quickshell/ryoshot" "$payload/ryoshot"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/IrisAppAppearance.qml" "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"IrisVoxtype{,Shortcut,Bubble,Activity}.qml "$payload/ryokuPort/"
+install -Dm644 -- "$port/voxtype/control.py" "$payload/ryokuPort/voxtype/control.py"
+install -m 644 -- "$root/ryoku/wm/hyprland/style_x_voice.py" "$payload/ryokuPort/voxtype/"
+install -m 644 -- "$root/ryoku/wm/hyprland/qml/ConfigReloadBridge.qml" "$payload/ryokuPort/IrisVoxtypeReloadBridge.qml"
 install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
@@ -202,6 +206,11 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton IrisAnimationSettings 1.0 IrisAnimationSettings.qml' \
   'singleton IrisRecordingSettings 1.0 IrisRecordingSettings.qml' \
   'singleton IrisDictationSettings 1.0 IrisDictationSettings.qml' \
+  'singleton IrisVoxtype 1.0 IrisVoxtype.qml' \
+  'IrisVoxtypeShortcut 1.0 IrisVoxtypeShortcut.qml' \
+  'IrisVoxtypeBubble 1.0 IrisVoxtypeBubble.qml' \
+  'IrisVoxtypeActivity 1.0 IrisVoxtypeActivity.qml' \
+  'IrisVoxtypeReloadBridge 1.0 IrisVoxtypeReloadBridge.qml' \
   'singleton IrisNetworkSettings 1.0 IrisNetworkSettings.qml' \
   'singleton IrisPrivacySettings 1.0 IrisPrivacySettings.qml' \
   'singleton IrisStreamer 1.0 IrisStreamer.qml' \
@@ -1211,7 +1220,7 @@ patch("prism/model/PrismModel.qml", [
      '{ id: "movement", groups: ["Movement", "Animation curves", "Animation overrides"] },\n            { id: "appoverrides", groups: ["App overrides"] }'),
     ('groups: ["Mouse", "Trackpad", "Pointer", "Hot corners"]', 'groups: ["Mouse", "Trackpad", "Pointer", "Hot corners", "Touch gestures"]'),
     ("        for (const section of IrisOptions.sections) {",
-     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisPrivacySettings.page, IrisDictationSettings.page, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page, IrisAppMenuSettings.page])) {\n            if (section.available === false) continue"),
+     "        for (const section of IrisOptions.sections.concat([IrisUpdateSettings.page, IrisDesktopLists.page, IrisPowerSettings.page, IrisNetworkSettings.page, IrisPrivacySettings.page, IrisDictationSettings.page, IrisDictationSettings.audioPage, IrisDictationSettings.servicePage, IrisProfileSettings.page, IrisImportSettings.page, IrisFastfetchSettings.page, IrisRashinSettings.page, IrisStoreSettings.page, IrisStoreSettings.stylePage, IrisQuickAppsSettings.page, IrisAppMenuSettings.page])) {\n            if (section.available === false) continue"),
     ("        let designPlaced = false\n", ""),
     ('''        for (const spec of IrisOptions.settings) {''', '''        const own = IrisOptions.settings.filter(spec => !root.designRowOf(spec)
             && !["language.ui", "time.format"].includes(spec.path)
@@ -2821,6 +2830,8 @@ notifications = Path(sys.argv[2]).parent / "notifications"
 for overlay in ("service", "integration", "privacy"):
     runpy.run_path(str(notifications / (overlay + ".py")))["apply"](payload, patch)
 runpy.run_path(str(notifications.parent / "app-menu.py"))["apply"](payload, patch)
+for overlay in ("voice-bubble", "voice-island"):
+    runpy.run_path(str(notifications.parent / (overlay + ".py")))["apply"](payload, patch)
 
 hotspot_toggle = Path("modules/common/models/quickToggles/HotspotToggle.qml")
 hotspot_source = Path(sys.argv[2]).parents[1] / hotspot_toggle
@@ -2843,7 +2854,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "app-menu"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "app-menu", "voice-bubble", "voice-island", "voxtype"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

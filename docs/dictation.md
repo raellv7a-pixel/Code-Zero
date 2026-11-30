@@ -6,6 +6,35 @@ Dictation page (`ryoku/hub/quickshell/pages/DictationPage.qml`, backed by
 removes models and manages the user service. `Super + grave` starts and stops
 dictation.
 
+## Style X
+
+In the mounted Style-X runtime, open **Prism → Voice transcription**. Install
+or select a model in **Models and shortcuts**, and use **Service and diagnostics**
+to start or configure the VoxType user service. The native controls require
+VoxType's machine-readable configuration, model catalogue and result metadata
+(tested with [VoxType 1.3.2](https://github.com/peteonrails/voxtype/tree/v1.3.2),
+MIT). Missing VoxType does not prevent Style-X from starting.
+
+- For a compositor shortcut, turn off **VoxType keyboard listener**, let the
+  daemon apply that change, then assign a free chord under **Hyprland shortcut**.
+  Choose hold-to-talk or toggle. The native shortcut does not require `input`
+  group membership. Once it is active, it replaces the legacy Ryoku toggle.
+- Enable **Dictation** in **Desktop & panels → Bubbles & Cards** to pin the
+  optional control bubble. The shortcut and Island do not depend on this bubble.
+- In **Service and diagnostics**, turn off the VoxType floating indicator and
+  any duplicate tray/notification feedback you don't want. The Island uses
+  VoxType's state and capture levels even with the original indicator off. It
+  does not read transcripts or capture microphone audio. **Voice privacy**
+  controls what VoxType itself keeps or displays.
+
+Prism and the bubble edit VoxType's own TOML; the shortcut and Island preferences
+are stored separately in `ryoku/style-x-voice.json` under `XDG_CONFIG_HOME`.
+Settings that require a restart are applied when the managed user service is
+idle. If you start VoxType outside that service, restart it yourself after
+saving. Leave VoxType's `state_file` enabled. Advanced engines, custom
+checkpoints and privileged changes to the installed hardware-acceleration
+binary remain in VoxType's official configurator.
+
 ## Engines
 
 | Option | What runs |

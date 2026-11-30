@@ -82,6 +82,28 @@ func stubShellIpc(t *testing.T, calls chan<- string) {
 	t.Cleanup(func() { shellIpc = prev })
 }
 
+func TestStyleXVoiceDispatchesWithoutLegacyCapture(t *testing.T) {
+	previous := activeShimaRoot.Load()
+	activeShimaRoot.Store(styleXPilotRoot)
+	t.Cleanup(func() {
+		if previous == nil {
+			activeShimaRoot.Store("")
+		} else {
+			activeShimaRoot.Store(previous)
+		}
+	})
+	t.Setenv("PATH", t.TempDir()) // the mounted Shell, not IPC, owns capability checks
+	calls := make(chan string, 1)
+	stubShellIpc(t, calls)
+	d := &daemon{sup: map[string]bool{"shell": true}, activeMon: "DP-1"}
+	if got := d.dispatch("voice"); got != "ok" {
+		t.Fatalf("voice: %s", got)
+	}
+	if got := <-calls; got != "openSurface DP-1 voice" {
+		t.Fatalf("voice routed to %q", got)
+	}
+}
+
 // dispatch routes every frame surface, the menu close-all, and the bar reveal
 // verbs onto the single shell's IpcHandler; a wrong entry opens the wrong surface.
 func TestDispatchFrameSurface(t *testing.T) {

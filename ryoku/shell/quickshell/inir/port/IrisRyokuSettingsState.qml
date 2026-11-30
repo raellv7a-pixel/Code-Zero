@@ -84,7 +84,9 @@ Singleton {
         case "power": IrisPowerSettings.refresh(); break;
         case "capture": IrisRecordingSettings.refresh(); break;
         case "connections": IrisNetworkSettings.refresh(); break;
-        case "dictation": IrisDictationSettings.refresh(); break;
+        case "dictation": case "dictation-audio": case "dictation-service":
+            IrisDictationSettings.refresh();
+            break;
         case "fastfetch": IrisFastfetchSettings.refresh(); break;
         case "import": IrisImportSettings.refresh(); break;
         case "rashin": IrisRashinSettings.refresh(); break;

@@ -46,8 +46,7 @@ var chapters = [
             { id: "shortcuts", name: "Keyboard shortcuts", subtitle: "Find, edit and add shortcuts for the desktop and your apps." },
             { id: "appMenu", name: "App Menu", subtitle: "Choose how apps are shown, organize your favorites and restore hidden apps.", keywords: ["launcher", "menu de aplicativos"] },
             { id: "quickApps", name: "Quick Apps", subtitle: "Use custom shortcuts to show and hide your favourite apps.", keywords: ["special workspace", "scratchpad", "workspace especial"] },
-            { id: "appoverrides", name: "App overrides", subtitle: "Set appearance for one app without changing the desktop defaults.", glyph: "tune" },
-            { id: "dictation", name: "Dictation", subtitle: "Set up voice typing and its transcription engine.", tint: "teal" }
+            { id: "appoverrides", name: "App overrides", subtitle: "Set appearance for one app without changing the desktop defaults.", glyph: "tune" }
         ]
     },
     {
@@ -58,6 +57,14 @@ var chapters = [
             { id: "player", name: "Now Playing", subtitle: "Choose where playback controls and visualizers appear." },
             { id: "capture", name: "Screenshots & Recording", subtitle: "Set up region capture, annotations and recording quality." },
             { id: "anime", name: "Anime", subtitle: "Configure airing schedules and the Continue watching card." }
+        ]
+    },
+    {
+        title: "Voice transcription",
+        pages: [
+            { id: "dictation", name: "Models and shortcuts", subtitle: "Choose what transcribes your voice and how to start recording.", tint: "teal", keywords: ["Dictation", "VoxType", "speech to text", "ditado"] },
+            { id: "dictation-audio", name: "Audio and text", subtitle: "Choose your microphone, language and how VoxType delivers the text.", tint: "teal" },
+            { id: "dictation-service", name: "Service and diagnostics", subtitle: "Manage dictation feedback, privacy and the VoxType service.", tint: "teal" }
         ]
     },
     {

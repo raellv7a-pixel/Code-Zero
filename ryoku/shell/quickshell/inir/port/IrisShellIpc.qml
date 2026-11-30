@@ -11,7 +11,10 @@ IpcHandler {
     target: "shell"
     readonly property QtObject settings: IrisRyokuSettingsState
 
-    Component.onCompleted: IrisCodeZeroUpdates.start()
+    Component.onCompleted: {
+        IrisCodeZeroUpdates.start();
+        IrisVoxtype.refresh();
+    }
 
     function openSurface(mon: string, id: string): string {
         const output = mon || IrisWm.currentOutput;
@@ -35,6 +38,12 @@ IpcHandler {
         case "tools": GlobalStates.overlayOpen = !GlobalStates.overlayOpen; break;
         case "screenshot": Quickshell.execDetached(["ryoku-cmd-ryoshot"]); break;
         case "session": GlobalStates.sessionOpen = !GlobalStates.sessionOpen; break;
+        case "voice":
+            // A Prism-managed binding replaces the legacy Ryoku toggle.
+            if (IrisVoxtype.boundShortcut) return "ok";
+            if (!IrisVoxtype.ready) return "err style-x: VoxType is not ready";
+            IrisVoxtype.toggleRecording();
+            break;
         default: return "err style-x: unsupported surface " + id;
         }
         return "ok";

@@ -1953,6 +1953,13 @@ func (d *daemon) dispatch(line string) string {
 // when Voxtype reports idle (#244). The watcher is spawned before `record
 // start` so it cannot miss the transition into recording.
 func (d *daemon) voice() string {
+	if activeStyleXRuntime() != "embedded" {
+		// The mounted runtime owns state and presentation, including external
+		// recordings. Do not start the legacy pill and its status follower.
+		if result := shellIpc("openSurface", d.activeMonitor(), "voice"); result != "err style-x: unsupported surface voice" {
+			return result
+		}
+	}
 	d.voiceMu.Lock()
 	defer d.voiceMu.Unlock()
 	if !dictationReady() {
