@@ -36,6 +36,9 @@ Singleton {
             kind: "list", glyph: "description", searchable: false, fullWidth: true, viewOnly: true, summary: false,
             view: Qt.resolvedUrl("IrisReleaseNotes.qml"), summary: false,
             showIf: () => Boolean(IrisCodeZeroUpdates.release?.notes || IrisCodeZeroUpdates.installedNotes) },
+        { section: "updates", group: "Local packages and recovery", path: "ryoku.updates.local", label: "Offline update tools",
+            kind: "list", glyph: "folder_open", fullWidth: true, viewOnly: true, summary: false,
+            view: Qt.resolvedUrl("IrisReleaseNotes.qml"), updateView: "local" },
         { section: "updates", group: "Update preferences", path: "codeZeroUpdates.interval", kind: "choice",
             label: "Automatic checks", description: "Choose how often to check. Updates are never installed automatically.",
             fallback: "hourly", choices: [

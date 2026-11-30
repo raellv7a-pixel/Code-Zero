@@ -17,6 +17,7 @@ PACMAN = (
     "/usr/bin/pacman", "--root", str(ROOT), "--dbpath", str(ROOT / "var/lib/pacman"),
     "--gpgdir", str(ROOT / "etc/pacman.d/gnupg"), "--logfile", str(ROOT / "var/log/pacman.log"),
     "--hookdir", str(ROOT / "etc/pacman.d/hooks"),
+    "--cachedir", str(ROOT / "var/cache/pacman/pkg"),
 )
 CONFIG = "[options]\nArchitecture = auto\nSigLevel = Required\nLocalFileSigLevel = Required\n"
 KEYS = ROOT / "etc/pacman.d/gnupg"
@@ -80,6 +81,14 @@ def replay(argv, *, graphical=False):
         platform.PACMAN_LOG = ROOT / "var/log/pacman.log"
         platform.PACMAN_HOOKS = ROOT / "etc/pacman.d/hooks"
         platform.NATIVE = ROOT / "usr/lib/code-zero/alpm-transaction"
+        library = ROOT / "usr/lib/code-zero"
+        if (library / "offline_update.py").is_file():
+            sys.path.insert(0, str(library))
+            try:
+                offline = importlib.import_module("offline_update")
+            finally:
+                sys.path.pop(0)
+            offline.KEYS = ROOT / "etc/code-zero/update-keys"
 
     def fetch(url, dest, limit):
         endpoint, _, query = url.partition("?")
@@ -104,7 +113,20 @@ def replay(argv, *, graphical=False):
 
     update.fetch = fetch
     try:
-        update.main(argv)
+        if argv[0] in {"local-pack", "local-export-official"}:
+            from unittest.mock import patch
+
+            if argv[0] == "local-pack":
+                signing_home = Path("/tmp/lab-signing")
+                signing_home.mkdir(mode=0o700)
+                os.environ["GNUPGHOME"] = str(signing_home)
+                command("/usr/bin/gpg", "--no-options", "--batch", "--import", ROOT / "lab-signing-key")
+            # Namespace UID 0 owns the mounted fixture. Authoring is a user-side
+            # command; simulate that gate only here, never in trust or install actions.
+            with patch.object(update.os, "geteuid", return_value=65534):
+                update.main(argv)
+        else:
+            update.main(argv)
     except (update.UpdateError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         sys.exit(f"Code-Zero: {error}")
 
@@ -140,7 +162,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="new disposable directory under checkout/local")
     parser.add_argument("assets", type=Path, help="offline release tree: latest, tagged bundles and releases-N.json")
-    parser.add_argument("action", choices=("init", "trust-test-key", "pacman", "check", "plan", "install", "recover"))
+    parser.add_argument("action", choices=("init", "trust-test-key", "pacman", "check", "plan", "install", "recover",
+                                           "local-pack", "local-plan", "local-install", "local-status", "local-seed",
+                                           "local-export-official", "rollback"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root, assets = args.root.resolve(), args.assets.resolve(strict=True)
@@ -158,6 +182,7 @@ def main():
         shutil.copytree("/var/lib/pacman/local", root / "var/lib/pacman/local")
         (root / "var/log").mkdir(parents=True)
         (root / "etc/pacman.d/hooks").mkdir(parents=True)
+        (root / "var/cache/pacman/pkg").mkdir(parents=True)
         action = "trust"
         args.arguments.clear()
     info = root.stat()
@@ -169,7 +194,7 @@ def main():
     # Namespace-local only: ALPM must be allowed to chroot into /target and
     # apply its own network sandbox to scriptlets inside the networkless Lab.
     privileges = ["--cap-add", "CAP_SYS_ADMIN", "--cap-add", "CAP_SYS_CHROOT"] if action in {
-        "pacman", "install", "recover",
+        "pacman", "install", "recover", "local-install", "rollback",
     } else []
     return subprocess.run([
         "bwrap", "--unshare-user", "--uid", "0", "--gid", "0", "--disable-userns",

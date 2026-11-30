@@ -70,6 +70,12 @@ These are not negotiable. Most are enforced by the git hooks in `.githooks/`.
    reconciler, and work reaches users only once `main` fast-forwards. See
    `docs/updates.md`; `ryoku-dev-verify-delivery` enforces it.
 
+## Code-Zero: desenvolvimento offline
+
+Use [o fluxo de atualização local](docs/code-zero-platform-updates.md#fluxo-de-desenvolvimento) por padrão. Empacote um SHA revisado uma vez com `release/repo/build-style-x-development.sh`; não incremente a versão pública para testar. Use o mesmo `.czupdate`, identificado pelo digest do manifesto, no Lab e no destino aprovado. Valide a instalação, a reabertura da Shell e a reversão no Lab; nunca substitua esse teste por cópias do checkout em `/opt` ou `~/.config`.
+
+Solicite autorização explícita antes de instalar no sistema real, cadastrar uma chave de confiança ou publicar. A autorização para trabalhar no Lab não vale para o host. Use chaves distintas para Oficial, Pacote local e Desenvolvimento. Não desative verificações do Pacman nem use a chave oficial para builds locais. Em falha, preserve o journal e use **Recuperar** ou **Reverter** em vez de recriar o plano.
+
 ## Top-level map
 
 | Path | Purpose |

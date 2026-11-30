@@ -5,9 +5,12 @@
 
 #include <alpm.h>
 #include <signal.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 struct target {
@@ -15,6 +18,10 @@ struct target {
     const char *installed;
     const char *name;
     const char *version;
+    const char *sha256;
+    const char *guard;
+    const char *reason;
+    bool expect_absent;
     bool seen;
 };
 
@@ -240,6 +247,103 @@ static bool archive_matches(const struct target *target, alpm_pkg_t *pkg)
            (!*base || (*base == '.' && base[1]));
 }
 
+static bool private_archive(const char *path)
+{
+    struct stat info;
+    if (lstat(path, &info) < 0 || !S_ISREG(info.st_mode) || info.st_uid != 0 ||
+        (info.st_mode & 022) != 0) {
+        return false;
+    }
+    char *parent = strdup(path);
+    if (!parent) {
+        return false;
+    }
+    bool ok = true, immediate = true;
+    for (char *slash; (slash = strrchr(parent, '/')) != parent; immediate = false) {
+        *slash = '\0';
+        if (lstat(parent, &info) < 0 || !S_ISDIR(info.st_mode) || info.st_uid != 0 ||
+            (immediate ? (info.st_mode & 077) != 0 :
+                         (info.st_mode & 022) != 0 && (info.st_mode & 01000) == 0)) {
+            ok = false;
+            break;
+        }
+        /* Reject components that could make lstat's ancestor checks misleading. */
+        const char *base = base_name(parent);
+        if (!*base || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) {
+            ok = false;
+            break;
+        }
+    }
+    free(parent);
+    return ok && !immediate;
+}
+
+static bool verified_hash(const struct target *target)
+{
+    if (!private_archive(target->archive)) {
+        fprintf(stderr, "%s: verified archives must be in root-private staging.\n", target->archive);
+        return false;
+    }
+    char *sha256 = alpm_compute_sha256sum(target->archive);
+    bool matches = sha256 && strcmp(sha256, target->sha256) == 0;
+    free(sha256);
+    if (!matches) {
+        fprintf(stderr, "%s: verified archive checksum changed.\n", target->archive);
+    }
+    return matches;
+}
+
+static bool installed_matches(alpm_handle_t *handle, const struct target *target, const char *version)
+{
+    if (!target->guard) {
+        return true;
+    }
+    if (!version) {
+        return strcmp(target->guard, "-") == 0;
+    }
+    static const char *const files[] = {"desc", "files", "mtree", "install"};
+    const char *db = alpm_option_get_dbpath(handle), *guard = target->guard;
+    size_t size = strlen(db) + strlen(target->name) + strlen(version) + 32;
+    char *path = malloc(size);
+    if (!path) {
+        return false;
+    }
+    bool ok = true;
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files) && ok; ++i) {
+        snprintf(path, size, "%s/local/%s-%s/%s", db, target->name, version, files[i]);
+        char *sum = alpm_compute_sha256sum(path);
+        if (sum) {
+            ok = consume(&guard, sum);
+        } else {
+            struct stat info;
+            ok = lstat(path, &info) < 0 && errno == ENOENT && consume(&guard, "-");
+        }
+        free(sum);
+        if (i + 1 < sizeof(files) / sizeof(*files)) {
+            ok = ok && consume(&guard, ":");
+        }
+    }
+    free(path);
+    return ok && !*guard;
+}
+
+static alpm_pkg_t *load_archive(alpm_handle_t *handle, const struct target *target, bool scoped)
+{
+    alpm_pkg_t *pkg = NULL;
+    if (alpm_pkg_load(handle, target->archive, 1, scoped ? 0 : ALPM_SIG_PACKAGE, &pkg) < 0) {
+        report_error(handle, scoped ? "Cannot load verified archive"
+                                    : "Cannot load archive with required trusted signature", target->archive);
+        return NULL;
+    }
+    if (!archive_matches(target, pkg)) {
+        fprintf(stderr, "%s: archive identity or basename does not match %s %s (archive contains %s %s).\n",
+                target->archive, target->name, target->version, alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
+        alpm_pkg_free(pkg);
+        return NULL;
+    }
+    return pkg;
+}
+
 static bool stage(alpm_handle_t *handle, alpm_db_t *local, const struct target *target)
 {
     alpm_pkg_t *installed = alpm_db_get_pkg(local, target->name);
@@ -253,6 +357,13 @@ static bool stage(alpm_handle_t *handle, alpm_db_t *local, const struct target *
                 target->name, target->installed, version ? version : "not installed");
         return false;
     }
+    if (!installed_matches(handle, target, version)) {
+        fprintf(stderr, "%s: installed package identity changed; review a fresh plan.\n", target->name);
+        return false;
+    }
+    if (target->expect_absent) {
+        return true;
+    }
     if (!target->archive) {
         if (alpm_remove_pkg(handle, installed) < 0) {
             report_error(handle, "Cannot stage removal of", target->name);
@@ -261,15 +372,11 @@ static bool stage(alpm_handle_t *handle, alpm_db_t *local, const struct target *
         return true;
     }
 
-    alpm_pkg_t *pkg = NULL;
-    if (alpm_pkg_load(handle, target->archive, 1, ALPM_SIG_PACKAGE, &pkg) < 0) {
-        report_error(handle, "Cannot load archive with required trusted signature", target->archive);
+    if (target->sha256 && !verified_hash(target)) {
         return false;
     }
-    if (!archive_matches(target, pkg)) {
-        fprintf(stderr, "%s: archive identity or basename does not match %s %s (archive contains %s %s).\n",
-                target->archive, target->name, target->version, alpm_pkg_get_name(pkg), alpm_pkg_get_version(pkg));
-        alpm_pkg_free(pkg);
+    alpm_pkg_t *pkg = load_archive(handle, target, target->sha256 != NULL);
+    if (!pkg) {
         return false;
     }
     if (alpm_add_pkg(handle, pkg) < 0) {
@@ -358,10 +465,17 @@ static int apply(char **argv, struct target *targets, size_t count)
         goto release_transaction;
     }
     for (size_t i = 0; i < count; ++i) {
+        if (targets[i].expect_absent) {
+            targets[i].seen = true;
+        }
         if (!targets[i].seen) {
             fprintf(stderr, "ALPM dropped reviewed transaction target: %s.\n", targets[i].name);
             goto release_transaction;
         }
+    }
+    if (!alpm_trans_get_add(handle) && !alpm_trans_get_remove(handle)) {
+        status = 0;
+        goto release_transaction;
     }
     if (!enter_commit()) {
         goto release_transaction;
@@ -375,6 +489,16 @@ static int apply(char **argv, struct target *targets, size_t count)
     if (alpm_trans_commit(handle, &data) < 0) {
         report_transaction_error(handle, "ALPM commit failed", data);
         goto release_transaction;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (targets[i].reason) {
+            alpm_pkg_t *pkg = alpm_db_get_pkg(local, targets[i].name);
+            alpm_pkgreason_t reason = *targets[i].reason == '1' ? ALPM_PKG_REASON_DEPEND : ALPM_PKG_REASON_EXPLICIT;
+            if (!pkg || (alpm_pkg_get_reason(pkg) != reason && alpm_pkg_set_reason(pkg, reason) < 0)) {
+                report_error(handle, "Cannot restore installation reason for", targets[i].name);
+                goto release_transaction;
+            }
+        }
     }
     status = 0;
 
@@ -397,11 +521,39 @@ release_handle:
     return status;
 }
 
+static int check_archive(char **argv, const struct target *target)
+{
+    alpm_errno_t error;
+    alpm_handle_t *handle = alpm_initialize(argv[1], argv[2], &error);
+    if (!handle) {
+        fprintf(stderr, "Cannot initialize ALPM: %s\n", alpm_strerror(error));
+        return 1;
+    }
+    alpm_pkg_t *pkg = NULL;
+    if (configure(handle, argv) && verified_hash(target)) {
+        pkg = load_archive(handle, target, false);
+    }
+    bool valid = pkg != NULL;
+    if (pkg) {
+        alpm_pkg_free(pkg);
+    }
+    return alpm_release(handle) == 0 && valid ? 0 : 1;
+}
+
+static bool is_digest(const char *text)
+{
+    return strlen(text) == 64 && strspn(text, "0123456789abcdef") == 64;
+}
+
 static int usage(void)
 {
     fputs("Usage: alpm-transaction ROOT DBPATH GPGDIR LOGFILE HOOKDIR ARCH\n"
           "    --add ARCHIVE EXPECTED_INSTALLED_OR_- EXPECTED_NAME EXPECTED_VERSION\n"
-          "    | --remove NAME EXPECTED_INSTALLED  (repeat either action)\n", stderr);
+          "    | --verified-add ARCHIVE SHA256 EXPECTED_INSTALLED_OR_- EXPECTED_NAME EXPECTED_VERSION\n"
+          "    | --remove NAME EXPECTED_INSTALLED  (repeat actions, each optionally followed by --guard IDENTITY)\n"
+          "    | --expect-absent NAME (verify under the database lock, do not modify)\n"
+          "    Additions can also specify --reason 0|1 after the action and optional guard.\n"
+          "    Alternatively: --check-archive ARCHIVE SHA256 NAME VERSION\n", stderr);
     return 1;
 }
 
@@ -411,7 +563,7 @@ int main(int argc, char **argv)
         fputs("alpm-transaction requires a trusted root caller.\n", stderr);
         return 1;
     }
-    if (argc < 10 || (strcmp(argv[5], "-") != 0 && argv[5][0] != '/')) {
+    if (argc < 9 || (strcmp(argv[5], "-") != 0 && argv[5][0] != '/')) {
         return usage();
     }
     for (int i = 1; i <= 4; ++i) {
@@ -419,24 +571,62 @@ int main(int argc, char **argv)
             return usage();
         }
     }
-    struct target *targets = calloc((size_t)(argc - 7) / 3, sizeof(*targets));
+    const char *inherited = getenv("CODE_ZERO_UPDATE_LOCK_FD");
+    if (inherited) {
+        char *end;
+        long fd = strtol(inherited, &end, 10);
+        if (end == inherited || *end || fd < 3 || fd > 2147483647L ||
+            fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0) {
+            fputs("Cannot protect inherited Code-Zero transaction lock.\n", stderr);
+            return 1;
+        }
+    }
+    if (argc == 12 && strcmp(argv[7], "--check-archive") == 0 && argv[8][0] == '/' &&
+        is_digest(argv[9]) && *argv[10] && *argv[11]) {
+        const struct target archive = {
+            .archive = argv[8], .sha256 = argv[9], .name = argv[10], .version = argv[11],
+        };
+        return check_archive(argv, &archive);
+    }
+    struct target *targets = calloc((size_t)(argc - 7) / 2, sizeof(*targets));
     if (!targets) {
         perror("Allocating ALPM transaction targets");
         return 1;
     }
     size_t count = 0;
     for (int i = 7; i < argc;) {
-        if (strcmp(argv[i], "--add") == 0 && argc - i >= 5 && argv[i + 1][0] == '/' &&
-            *argv[i + 2] && *argv[i + 3] && *argv[i + 4]) {
-            targets[count++] = (struct target){ argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], false };
-            i += 5;
+        bool scoped = strcmp(argv[i], "--verified-add") == 0;
+        if ((scoped || strcmp(argv[i], "--add") == 0) && argc - i >= (scoped ? 6 : 5) &&
+            argv[i + 1][0] == '/' && (!scoped || is_digest(argv[i + 2]))) {
+            int offset = i + (scoped ? 3 : 2);
+            if (!*argv[offset] || !*argv[offset + 1] || !*argv[offset + 2]) {
+                free(targets);
+                return usage();
+            }
+            targets[count++] = (struct target){
+                .archive = argv[i + 1], .sha256 = scoped ? argv[i + 2] : NULL,
+                .installed = argv[offset], .name = argv[offset + 1], .version = argv[offset + 2],
+            };
+            i = offset + 3;
         } else if (strcmp(argv[i], "--remove") == 0 && argc - i >= 3 &&
                    *argv[i + 1] && *argv[i + 2] && strcmp(argv[i + 2], "-") != 0) {
             targets[count++] = (struct target){ .name = argv[i + 1], .installed = argv[i + 2] };
             i += 3;
+        } else if (strcmp(argv[i], "--expect-absent") == 0 && argc - i >= 2 && *argv[i + 1]) {
+            targets[count++] = (struct target){ .name = argv[i + 1], .installed = "-", .expect_absent = true };
+            i += 2;
         } else {
             free(targets);
             return usage();
+        }
+        if (argc - i >= 2 && strcmp(argv[i], "--guard") == 0 && *argv[i + 1]) {
+            targets[count - 1].guard = argv[i + 1];
+            i += 2;
+        }
+        if (targets[count - 1].archive && argc - i >= 2 && strcmp(argv[i], "--reason") == 0 &&
+            (strcmp(argv[i + 1], "0") == 0 || strcmp(argv[i + 1], "1") == 0)) {
+            targets[count - 1].reason = argv[i + 1];
+            i += 2;
         }
     }
     if (!install_signals()) {

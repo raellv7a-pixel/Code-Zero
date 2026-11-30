@@ -2,6 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as QQC
+import Ryoku.Ui as Ui
+import qs
 import qs.services
 import qs.modules.iris.components
 import qs.modules.iris.style
@@ -15,7 +18,8 @@ Loader {
 
     sourceComponent: spec?.updateView === "status" ? statusView
         : spec?.updateView === "packages" || spec?.updateView === "native-apps" ? packagesView
-        : spec?.updateView === "configuration" ? configurationView : notesView
+        : spec?.updateView === "configuration" ? configurationView
+        : spec?.updateView === "local" ? localView : notesView
 
     readonly property string issue: updates.transactionError || updates.planError || updates.installError || updates.checkError
     function headline(): string {
@@ -26,7 +30,7 @@ Loader {
                 return Translation.tr("Downloading and verifying packages…");
             return u.statusText;
         }
-        if (u.recoveryRequired) return Translation.tr("An interrupted update needs recovery.");
+        if (u.recoveryRequired || u.localRecoveryRequired) return Translation.tr("An interrupted update needs recovery.");
         if (u.appliedVersion || u.restartPending) return Translation.tr("Restart the shell to finish");
         if (u.checkError || u.planError) return Translation.tr("Could not verify the update plan");
         if (u.transactionError || u.installError) return Translation.tr("Installation did not complete");
@@ -40,10 +44,12 @@ Loader {
     function guidance(): string {
         const u = root.updates;
         if (u.busy) return u.verifiedFraction >= 0 ? u.progressText() : "";
-        if (u.recoveryRequired) return u.release?.recovery ?? "";
+        if (u.recoveryRequired || u.localRecoveryRequired)
+            return u.release?.recovery || Translation.tr("Retry the exact recorded package transaction. Administrator authorization is required.");
         if (u.appliedVersion || u.restartPending) return u.statusText;
         if (u.checkError || u.planError) return Translation.tr("Check again before installing any packages.");
         if (u.transactionError || u.installError) return root.issue.split("\n", 1)[0];
+        if (u.officialNeedsCheck && u.available) return Translation.tr("Check again before installing any packages.");
         if (!u.supported) return u.statusText;
         if (u.installChoicesOnly) return Translation.tr("Style-X is up to date. Choose any apps you want below.");
         if (u.available) return Translation.tr("Review the changes below before installing.");
@@ -84,6 +90,24 @@ Loader {
         }
     }
 
+    function bundleMode(mode: string): string {
+        return mode === "development" ? Translation.tr("Development bundle") : Translation.tr("Local bundle");
+    }
+
+    function localFilePath(url: url): string {
+        const value = String(url);
+        return value.startsWith("file:///") ? decodeURIComponent(value.slice(7)) : "";
+    }
+
+    component UpdatePicker: Ui.FileDialogHost {
+        id: picker
+        required property string dialogKey
+        onShowingChanged: GlobalStates.setSettingsNativeDialogVisible(dialogKey, showing)
+        Component.onDestruction: {
+            if (showing) GlobalStates.setSettingsNativeDialogVisible(dialogKey, false);
+        }
+    }
+
     component Detail: PrismText {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
@@ -108,6 +132,37 @@ Loader {
         }
     }
 
+    component LocalOperations: Column {
+        id: rows
+        required property var operations
+        spacing: PrismTheme.dp(8)
+
+        Repeater {
+            model: rows.operations
+            delegate: Column {
+                id: row
+                required property var modelData
+                width: rows.width
+                spacing: PrismTheme.dp(3)
+
+                Detail {
+                    width: row.width
+                    color: PrismTheme.ink
+                    font.weight: Font.DemiBold
+                    text: Translation.tr("%1: %2").arg(root.packageAction(row.modelData.action)).arg(root.updates.packageTitle(row.modelData))
+                }
+                Detail {
+                    width: row.width
+                    text: Translation.tr("%1 → %2").arg(row.modelData.from || "—").arg(row.modelData.to || "—")
+                }
+                Detail {
+                    width: row.width
+                    text: row.modelData.description ?? ""
+                }
+            }
+        }
+    }
+
     Component {
         id: statusView
         ReviewCard {
@@ -117,7 +172,7 @@ Loader {
             radius: IrisStyle.radiusCard
             property bool showDetails: false
             readonly property bool restart: root.updates.appliedVersion !== "" || root.updates.restartPending
-            readonly property bool recovery: root.updates.recoveryRequired
+            readonly property bool recovery: root.updates.recoveryRequired || root.updates.localRecoveryRequired
             readonly property bool indeterminate: root.updates.verifiedFraction < 0
             readonly property string packet: root.updates.packageTask && !indeterminate
                 ? String(root.updates.progress?.package ?? "") : ""
@@ -185,8 +240,8 @@ Loader {
                     visible: hero.recovery
                     glyph: "restart_alt"
                     text: Translation.tr("Recover")
-                    enabled_: !root.updates.busy
-                    onClicked: root.updates.recover()
+                    enabled_: root.updates.recoveryRequired ? !root.updates.busy && !root.updates.localRequest : root.updates.canRecoverLocal
+                    onClicked: root.updates.recoveryRequired ? root.updates.recover() : root.updates.recoverLocal()
                     maxWidth: parent.width
                 }
                 PrismPill {
@@ -394,6 +449,431 @@ Loader {
                 width: parent.width
                 text: root.updates.configurationResult?.backups?.length
                     ? Translation.tr("Backups: %1").arg(root.updates.configurationResult.backups.join("\n")) : ""
+            }
+        }
+    }
+
+    Component {
+        id: localView
+
+        Column {
+            id: local
+            readonly property var status: root.updates.localStatus
+            readonly property var plan: root.updates.localPlan
+            property string rollbackDigest: ""
+            readonly property var checkpoint: status?.rollback?.digest === rollbackDigest ? status.rollback : null
+            property bool showPack: false
+            property var archives: []
+            property string outputFolder: ""
+            property string outputName: ""
+            readonly property string filename: outputName.trim()
+            readonly property string destination: outputFolder && filename && !/[/\\]/.test(filename)
+                && ![".", "..", ".czupdate"].includes(filename)
+                ? outputFolder + (outputFolder.endsWith("/") ? "" : "/")
+                    + filename + (filename.endsWith(".czupdate") ? "" : ".czupdate")
+                : ""
+            spacing: PrismTheme.dp(12)
+
+            Component.onCompleted: root.updates.refreshLocalStatus()
+
+            function resetPack(): void {
+                local.showPack = false;
+                local.archives = [];
+                local.outputFolder = "";
+                local.outputName = "";
+                notesEditor.clear();
+                root.updates.clearPackFeedback();
+            }
+
+            ReviewCard {
+                width: local.width
+
+                Detail {
+                    width: parent.width
+                    text: Translation.tr("Import a signed update bundle or create one from built Code-Zero packages. These tools do not contact GitHub.")
+                }
+                Detail {
+                    width: parent.width
+                    text: !root.updates.probeDone || root.updates.localRequest === "local-status"
+                        ? Translation.tr("Reading offline update status…")
+                        : !root.updates.helperPresent ? Translation.tr("The Style-X update helper is not installed.")
+                        : root.updates.localStatusError
+                    wrapMode: Text.WrapAnywhere
+                }
+                Detail {
+                    width: parent.width
+                    text: !local.status ? "" : [
+                        local.status.localTrusted ? Translation.tr("Local signer trusted") : Translation.tr("No local signer trusted"),
+                        local.status.developmentTrusted ? Translation.tr("Development signer trusted") : Translation.tr("No development signer trusted")
+                    ].join(" · ")
+                }
+                Detail {
+                    width: parent.width
+                    text: local.status && (!local.status.localTrusted || !local.status.developmentTrusted)
+                        ? Translation.tr("Each offline channel requires its own administrator-enrolled signer. Creating a local bundle also requires the enrolled private key in your GnuPG keyring. See %1.")
+                            .arg("/usr/share/doc/code-zero/platform-updates.md") : ""
+                }
+                Repeater {
+                    model: local.status?.installedLocal ?? []
+                    delegate: Detail {
+                        required property var modelData
+                        width: parent.width
+                        text: Translation.tr("%1 · %2 · Build %3").arg(modelData.package).arg(root.bundleMode(modelData.mode)).arg(modelData.build)
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: PrismTheme.dp(8)
+                    PrismPill {
+                        glyph: "folder_open"
+                        text: Translation.tr("Choose update bundle")
+                        enabled_: root.updates.canReviewLocal
+                        onClicked: bundlePicker.open()
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "inventory_2"
+                        text: Translation.tr("Create update bundle")
+                        tone: "quiet"
+                        visible: !local.showPack
+                        enabled_: root.updates.canPackLocal
+                        onClicked: local.showPack = true
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "refresh"
+                        text: Translation.tr("Refresh offline status")
+                        tone: "quiet"
+                        enabled_: root.updates.helperPresent && !root.updates.localBusy
+                        onClicked: root.updates.refreshLocalStatus()
+                        maxWidth: parent.width
+                    }
+                }
+                IrisDotStrip {
+                    width: parent.width
+                    dotSize: PrismTheme.dp(5)
+                    gap: PrismTheme.dp(4)
+                    count: Math.max(2, Math.min(36, Math.floor(width / (dotSize + gap))))
+                    visible: root.updates.localTransaction && (root.updates.verifiedFraction >= 0 || PrismTheme.motion)
+                    indeterminate: root.updates.verifiedFraction < 0
+                    value: indeterminate ? 0 : root.updates.verifiedFraction
+                    fillColor: PrismTheme.accentInk
+                    emptyColor: PrismTheme.fillPress
+                    Accessible.role: Accessible.ProgressBar
+                    Accessible.name: root.updates.progressText()
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.localTransaction ? root.updates.progressText()
+                        : root.updates.localRequest === "local-plan" ? ""
+                        : root.updates.localError || root.updates.localResult
+                    wrapMode: Text.WrapAnywhere
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.restartPending ? Translation.tr("Restart the shell to use the installed update.") : ""
+                }
+                PrismPill {
+                    visible: root.updates.restartPending && !root.updates.localRecoveryRequired
+                    glyph: "restart_alt"
+                    text: Translation.tr("Restart shell")
+                    enabled_: !root.updates.localBusy
+                    onClicked: root.updates.restartShell()
+                    maxWidth: parent.width
+                }
+            }
+
+            ReviewCard {
+                width: local.width
+                visible: root.updates.localPath !== ""
+
+                Detail {
+                    width: parent.width
+                    color: PrismTheme.ink
+                    font.weight: Font.DemiBold
+                    text: local.plan ? root.bundleMode(local.plan.mode)
+                        : root.updates.localRequest === "local-plan" ? Translation.tr("Verifying the signed update bundle…")
+                        : Translation.tr("Update bundle")
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.localPath
+                    wrapMode: Text.WrapAnywhere
+                }
+                Detail {
+                    width: parent.width
+                    text: local.plan ? Translation.tr("Build %1 · Architecture %2").arg(local.plan.build).arg(local.plan.arch) : ""
+                }
+                Detail {
+                    width: parent.width
+                    text: local.plan ? Translation.tr("Signer fingerprint: %1").arg(local.plan.fingerprint) : ""
+                    wrapMode: Text.WrapAnywhere
+                }
+                Detail {
+                    width: parent.width
+                    text: local.plan ? Translation.tr("Signature and package integrity verified.") : ""
+                }
+                Detail {
+                    width: parent.width
+                    text: !local.plan ? "" : root.updates.localRecoveryRequired
+                        ? Translation.tr("Recover the interrupted update before installing packages.")
+                        : !local.plan.compatible ? Translation.tr("This bundle is not compatible with the installed packages.")
+                        : Translation.tr("Compatible with the installed packages. Installation requires administrator authorization.")
+                }
+                LocalOperations {
+                    width: parent.width
+                    operations: local.plan?.operations ?? []
+                }
+                Detail {
+                    width: parent.width
+                    color: PrismTheme.ink
+                    font.weight: Font.DemiBold
+                    text: local.plan?.notes ? Translation.tr("Release notes") : ""
+                }
+                Detail {
+                    width: parent.width
+                    text: local.plan?.notes ?? ""
+                }
+                Flow {
+                    width: parent.width
+                    spacing: PrismTheme.dp(8)
+                    PrismPill {
+                        visible: local.plan !== null
+                        glyph: "system_update"
+                        text: Translation.tr("Install update bundle")
+                        enabled_: root.updates.canInstallLocal
+                        onClicked: root.updates.installLocal()
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "close"
+                        text: Translation.tr("Clear bundle review")
+                        tone: "quiet"
+                        enabled_: !root.updates.localBusy
+                        onClicked: root.updates.clearLocalReview()
+                        maxWidth: parent.width
+                    }
+                }
+            }
+
+            ReviewCard {
+                width: local.width
+                visible: local.showPack
+
+                Detail {
+                    width: parent.width
+                    color: PrismTheme.ink
+                    font.weight: Font.DemiBold
+                    text: Translation.tr("Create update bundle")
+                }
+                Repeater {
+                    model: local.archives
+                    delegate: RowLayout {
+                        id: archive
+                        required property string modelData
+                        width: parent.width
+                        spacing: PrismTheme.dp(8)
+                        Detail {
+                            Layout.fillWidth: true
+                            text: archive.modelData
+                            wrapMode: Text.WrapAnywhere
+                        }
+                        PrismPill {
+                            glyph: "remove_circle_outline"
+                            text: Translation.tr("Remove archive")
+                            tone: "quiet"
+                            enabled_: !root.updates.localBusy
+                            onClicked: local.archives = local.archives.filter(path => path !== archive.modelData)
+                        }
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: PrismTheme.dp(8)
+                    PrismPill {
+                        glyph: "add"
+                        text: Translation.tr("Add package archive")
+                        tone: "quiet"
+                        enabled_: !root.updates.localBusy
+                        onClicked: archivePicker.open()
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "folder_open"
+                        text: Translation.tr("Choose output folder")
+                        tone: "quiet"
+                        enabled_: !root.updates.localBusy
+                        onClicked: folderPicker.open()
+                        maxWidth: parent.width
+                    }
+                }
+                Detail {
+                    width: parent.width
+                    text: local.destination || local.outputFolder
+                    wrapMode: Text.WrapAnywhere
+                }
+                PrismField {
+                    id: filenameField
+                    width: parent.width
+                    enabled: !root.updates.localBusy
+                    text: local.outputName
+                    placeholder: Translation.tr("Bundle file name")
+                    Component.onCompleted: input.Accessible.name = Qt.binding(() => filenameField.placeholder)
+                    onEdited: value => local.outputName = value
+                }
+                QQC.ScrollView {
+                    width: parent.width
+                    height: PrismTheme.dp(96)
+                    contentWidth: availableWidth
+                    clip: true
+                    QQC.TextArea {
+                        id: notesEditor
+                        enabled: !root.updates.localBusy
+                        placeholderText: Translation.tr("Bundle release notes")
+                        Accessible.name: placeholderText
+                        placeholderTextColor: PrismTheme.ink2
+                        color: PrismTheme.ink
+                        selectionColor: PrismTheme.accentPlate
+                        selectedTextColor: PrismTheme.accentInk
+                        font.family: IrisStyle.fontMain
+                        font.pixelSize: PrismTheme.body
+                        padding: PrismTheme.dp(9)
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.PlainText
+                        background: Rectangle {
+                            radius: IrisStyle.radiusTile
+                            color: PrismTheme.raised
+                        }
+                    }
+                }
+                Flow {
+                    width: parent.width
+                    spacing: PrismTheme.dp(8)
+                    PrismPill {
+                        glyph: "save"
+                        text: Translation.tr("Save signed bundle")
+                        enabled_: root.updates.canPackLocal && !!local.destination && local.archives.length > 0
+                        onClicked: root.updates.packLocal(local.destination, notesEditor.text, local.archives)
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "close"
+                        text: Translation.tr("Cancel")
+                        tone: "quiet"
+                        enabled_: !root.updates.localBusy
+                        onClicked: local.resetPack()
+                        maxWidth: parent.width
+                    }
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.localRequest === "local-pack" ? Translation.tr("Creating the signed update bundle…")
+                        : root.updates.packError || root.updates.packResult
+                    wrapMode: Text.WrapAnywhere
+                }
+            }
+
+            ReviewCard {
+                width: local.width
+                visible: local.status !== null
+
+                Detail {
+                    width: parent.width
+                    color: PrismTheme.ink
+                    font.weight: Font.DemiBold
+                    text: Translation.tr("Recovery and rollback")
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.localRecoveryRequired ? Translation.tr("An interrupted update needs recovery.")
+                        : !local.status?.rollback ? Translation.tr("No rollback checkpoint is available.") : ""
+                }
+                Detail {
+                    width: parent.width
+                    text: root.updates.localRecoveryRequired
+                        ? Translation.tr("Retry the exact recorded package transaction. Administrator authorization is required.") : ""
+                }
+                PrismPill {
+                    visible: root.updates.localRecoveryRequired
+                    glyph: "restart_alt"
+                    text: Translation.tr("Recover interrupted update")
+                    enabled_: root.updates.canRecoverLocal
+                    onClicked: root.updates.recoverLocal()
+                    maxWidth: parent.width
+                }
+                Detail {
+                    width: parent.width
+                    text: local.status?.rollback
+                        ? Translation.tr("Rollback checkpoint: %1").arg(local.status.rollback.label) : ""
+                }
+                PrismPill {
+                    visible: !local.checkpoint && !!local.status?.rollback
+                    glyph: "history"
+                    text: Translation.tr("Review rollback")
+                    enabled_: root.updates.canRollbackLocal
+                    onClicked: local.rollbackDigest = local.status.rollback.digest
+                    maxWidth: parent.width
+                }
+                Detail {
+                    width: parent.width
+                    text: local.checkpoint ? Translation.tr("Review these package changes before restoring the checkpoint. Administrator authorization is required.") : ""
+                }
+                Detail {
+                    width: parent.width
+                    text: local.checkpoint ? Translation.tr("Checkpoint digest: %1").arg(local.checkpoint.digest) : ""
+                    wrapMode: Text.WrapAnywhere
+                }
+                LocalOperations {
+                    width: parent.width
+                    operations: local.checkpoint?.operations ?? []
+                }
+                Flow {
+                    width: parent.width
+                    spacing: PrismTheme.dp(8)
+                    visible: local.checkpoint !== null
+                    PrismPill {
+                        glyph: "history"
+                        text: Translation.tr("Confirm rollback")
+                        enabled_: root.updates.canRollbackLocal
+                        onClicked: {
+                            root.updates.rollbackLocal(local.rollbackDigest);
+                            local.rollbackDigest = "";
+                        }
+                        maxWidth: parent.width
+                    }
+                    PrismPill {
+                        glyph: "close"
+                        text: Translation.tr("Cancel")
+                        tone: "quiet"
+                        onClicked: local.rollbackDigest = ""
+                        maxWidth: parent.width
+                    }
+                }
+            }
+
+            UpdatePicker {
+                id: bundlePicker
+                dialogKey: "code-zero-update-bundle"
+                title: Translation.tr("Choose update bundle")
+                nameFilters: [Translation.tr("Code-Zero update bundles") + " (*.czupdate)"]
+                onAccepted: root.updates.reviewLocal(root.localFilePath(selectedFile))
+            }
+            UpdatePicker {
+                id: archivePicker
+                dialogKey: "code-zero-update-archive"
+                title: Translation.tr("Add package archive")
+                nameFilters: [Translation.tr("Pacman package archives") + " (*.pkg.tar *.pkg.tar.*)"]
+                onAccepted: {
+                    const archive = root.localFilePath(selectedFile);
+                    if (archive && !local.archives.includes(archive)) local.archives = local.archives.concat(archive);
+                }
+            }
+            UpdatePicker {
+                id: folderPicker
+                dialogKey: "code-zero-update-output"
+                title: Translation.tr("Choose output folder")
+                folders: true
+                onAccepted: local.outputFolder = root.localFilePath(selectedFolder)
             }
         }
     }

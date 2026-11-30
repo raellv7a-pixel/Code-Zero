@@ -477,6 +477,13 @@ for module in code_zero_platform.py user_config.py; do
   git -C "$root" show "$revision:release/repo/style-x-pilot/$module" > "$scratch/$module" ||
     die "selected revision does not contain $module"
 done
+# Older signed revisions did not ship the offline modules.
+for module in offline_update.py update_history.py; do
+  if git -C "$root" cat-file -e "$revision:release/repo/style-x-pilot/$module" 2>/dev/null; then
+    git -C "$root" show "$revision:release/repo/style-x-pilot/$module" > "$scratch/$module" ||
+      die "could not export $module for public verification"
+  fi
+done
 "${verify_gpg[@]}" --export "$fingerprint" > "$scratch/release.gpg" || die 'could not export the verification keyring'
 mkdir -- "$scratch/channel"
 release_view() { gh release view "$tag" --repo "$host_repo" --json "$release_fields"; }

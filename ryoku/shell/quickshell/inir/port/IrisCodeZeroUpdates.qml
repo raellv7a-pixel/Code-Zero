@@ -36,10 +36,32 @@ Singleton {
     property real lastCheckedAt: 0
     property real lastVerifiedAt: 0
 
+    property bool automaticCheckDeferred: false
+    property bool officialNeedsCheck: false
+    property var localStatus: null
+    property string localStatusError: ""
+    property string localRequest: ""
+    property bool localRefreshPending: false
+    property var localPlan: null
+    property string localPath: ""
+    property string localError: ""
+    property string localResult: ""
+    property string packError: ""
+    property string packResult: ""
+
     readonly property bool supported: helperPresent && release?.state !== "unsupported"
     readonly property bool available: release?.state === "available"
     readonly property bool busy: !probeDone || operation.length > 0
-    readonly property bool packageTask: operation === "transaction" || operation === "recover" || operation === "install"
+    readonly property bool localTransaction: ["local-install", "rollback", "local-recover"].includes(operation)
+    readonly property bool packageTask: localTransaction || operation === "transaction" || operation === "recover" || operation === "install"
+    readonly property bool localBusy: !probeDone || packageTask || localRequest !== ""
+    readonly property bool localRecoveryRequired: localStatus?.recovery === true
+    readonly property bool canReviewLocal: !localBusy && localStatus?.supported === true
+    readonly property bool canPackLocal: canReviewLocal && localStatus.localTrusted
+    readonly property bool canInstallLocal: canReviewLocal && !busy && !localRecoveryRequired
+        && localPlan?.compatible === true && localPlan.operations.length > 0
+    readonly property bool canRollbackLocal: canReviewLocal && !busy && localStatus?.rollback != null
+    readonly property bool canRecoverLocal: canReviewLocal && !busy && localRecoveryRequired
     readonly property real verifiedFraction: {
         const step = root.progress;
         return root.packageTask && ["download", "verified"].includes(step?.stage)
@@ -61,9 +83,10 @@ Singleton {
     readonly property bool canCheck: helperPresent && !busy && (!appliedVersion || restartPending)
     readonly property bool packageBlocked: packageOperations.some(entry => entry.selected && entry.action === "blocked")
     readonly property bool packageSelected: packageOperations.some(entry => entry.selected && entry.action !== "blocked")
-    readonly property bool canInstall: !busy && available && (v2
+    readonly property bool canInstall: !busy && !localRequest && !localRecoveryRequired && !officialNeedsCheck && available && (v2
         ? planReviewed && packageSelected && !packageBlocked : !appliedVersion)
     readonly property string installNote: {
+        if (officialNeedsCheck) return Translation.tr("Check again before installing any packages.");
         if (!planReviewed) return "";
         if (packageBlocked) return Translation.tr("A selected package change is blocked.");
         if (!packageSelected) return installChoicesOnly
@@ -72,8 +95,8 @@ Singleton {
         return "";
     }
     readonly property bool configurationBlocked: configuration.some(entry => entry.required && entry.state === "conflict")
-    readonly property bool canReviewConfiguration: !busy && !checkError && configurationAvailable
-        && release.configurationPending === true && !configurationBlocked
+    readonly property bool canReviewConfiguration: !busy && !localRecoveryRequired && !officialNeedsCheck
+        && !checkError && configurationAvailable && release.configurationPending === true && !configurationBlocked
     readonly property bool configurationHasSelection: configuration.some(entry => root.choiceValue(entry.id))
     readonly property bool configurationChoicesReady: configuration.every(entry =>
         !entry.required || (entry.choices.length ? root.choiceValue(entry.id) : entry.state !== "manual"))
@@ -86,7 +109,7 @@ Singleton {
     readonly property string statusText: {
         if (operation === "plan") return Translation.tr("Refreshing the signed update plan…");
         if (operation === "config") return Translation.tr("Applying configuration choices…");
-        if (operation === "transaction" || operation === "recover") return root.progressText();
+        if (operation === "transaction" || operation === "recover" || localTransaction) return root.progressText();
         if (operation === "install") return Translation.tr("Installing Style-X…");
         if (operation === "check" || operation === "recheck" || !probeDone)
             return Translation.tr("Checking for Style-X updates…");
@@ -164,6 +187,7 @@ Singleton {
     }
 
     function selectPackage(id: string, selected: bool): void {
+        if (root.officialNeedsCheck || root.localRecoveryRequired) return;
         if (root.busy || !root.v2 || !root.available || !root.planReviewed) return;
         const entry = root.packageOperations.find(entry => entry.id === id);
         if (!entry || entry.required || entry.selected === selected) return;
@@ -223,6 +247,7 @@ Singleton {
     onCheckEveryChanged: Qt.callLater(root.schedule)
     onAvailableChanged: Qt.callLater(root.maybeNotify)
     onNotifyEnabledChanged: Qt.callLater(root.maybeNotify)
+    onProbeDoneChanged: if (probeDone && localRefreshPending) Qt.callLater(root.runLocalStatus)
 
     function start(): void {
         if (root.started) return;
@@ -232,6 +257,11 @@ Singleton {
 
     function schedule(): void {
         periodic.stop();
+        if (root.localTransaction) {
+            root.automaticCheckDeferred = true;
+            return;
+        }
+        root.automaticCheckDeferred = false;
         if (!root.started || !root.canCheck || !root.checkEvery) return;
         const remaining = root.lastCheckedAt ? root.lastCheckedAt + root.checkEvery - Date.now() : 4000;
         periodic.interval = Math.max(1, Math.min(root.checkEvery, remaining));
@@ -263,6 +293,7 @@ Singleton {
             root.beginTransaction("transaction",
                 ["install", shown.tag, shown.digest, shown.planDigest].concat(root.optionalIds()));
         } else {
+            if (root.localPlan) root.clearLocalReview();
             periodic.stop();
             root.installError = "";
             root.operation = "install";
@@ -271,20 +302,167 @@ Singleton {
     }
 
     function recover(): void {
-        if (!root.busy && root.recoveryRequired)
+        if (!root.busy && !root.localRequest && root.recoveryRequired)
             root.beginTransaction("recover", ["recover"]);
     }
 
+    function refreshLocalStatus(): void {
+        root.localRefreshPending = true;
+        root.runLocalStatus();
+    }
+
+    function runLocalStatus(): void {
+        if (!root.localRefreshPending || !root.probeDone || root.packageTask || root.localRequest) return;
+        root.localRefreshPending = false;
+        if (!root.helperPresent) return;
+        root.localStatusError = "";
+        root.localRequest = "local-status";
+        localWorker.exec([root.helper, root.localRequest]);
+    }
+
+    function clearLocalReview(): void {
+        root.localPlan = null;
+        root.localPath = "";
+        root.localError = "";
+        root.localResult = "";
+    }
+
+    function reviewLocal(path: string): void {
+        if (!root.canReviewLocal || !path) return;
+        root.clearLocalReview();
+        root.localPath = path;
+        root.localRequest = "local-plan";
+        localWorker.exec([root.helper, root.localRequest, path]);
+    }
+
+    function clearPackFeedback(): void {
+        root.packError = "";
+        root.packResult = "";
+    }
+
+    function packLocal(destination: string, notes: string, archives: var): void {
+        if (!root.canPackLocal || !destination || !archives.length) return;
+        root.clearPackFeedback();
+        root.localRequest = "local-pack";
+        localWorker.exec([root.helper, root.localRequest, "--", destination, notes].concat(archives));
+    }
+
+    function installLocal(): void {
+        if (!root.canInstallLocal) return;
+        const plan = root.localPlan;
+        root.beginTransaction("local-install", ["local-install", root.localPath, plan.digest, plan.planDigest]);
+    }
+
+    function rollbackLocal(digest: string): void {
+        if (root.canRollbackLocal && root.localStatus.rollback.digest === digest)
+            root.beginTransaction("rollback", ["rollback", digest]);
+    }
+
+    function recoverLocal(): void {
+        if (root.canRecoverLocal)
+            root.beginTransaction("local-recover", ["recover"]);
+    }
+
+    function decodeLocal(request: string, text: string): var {
+        const digest = /^[a-f0-9]{64}$/;
+        const operations = rows => Array.isArray(rows)
+            && rows.every(row => typeof row?.id === "string" && typeof row.name === "string" && typeof row.action === "string");
+        try {
+            const data = JSON.parse(text);
+            if (request === "local-pack")
+                return data?.mode === "local" && typeof data.path === "string" && data.path.startsWith("/") ? data : null;
+            if (request === "local-status") {
+                if (data?.supported === true && typeof data.recovery === "boolean"
+                    && typeof data.localTrusted === "boolean" && typeof data.developmentTrusted === "boolean"
+                    && Array.isArray(data.installedLocal)
+                    && data.installedLocal.every(row => typeof row?.package === "string"
+                        && ["local", "development"].includes(row.mode) && typeof row.build === "string")
+                    && (data.rollback === null || (digest.test(data.rollback?.digest)
+                        && typeof data.rollback.label === "string" && operations(data.rollback.operations))))
+                    return data;
+            } else if (["local", "development"].includes(data?.mode)
+                && ["build", "fingerprint", "arch", "notes"].every(key => typeof data[key] === "string")
+                && digest.test(data.digest) && digest.test(data.planDigest)
+                && data.integrity === "verified" && typeof data.compatible === "boolean" && operations(data.operations)) {
+                return data;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function finishLocal(code: int, normal: bool, output: string, error: string): void {
+        const request = root.localRequest;
+        const data = normal && code === 0 ? root.decodeLocal(request, output) : null;
+        if (request === "local-status") {
+            root.localStatus = data;
+            if (!data) root.localStatusError = root.errorText(Translation.tr("Could not read offline update status."), error);
+        } else if (request === "local-plan") {
+            root.localPlan = data;
+            if (!data) root.localError = root.errorText(Translation.tr("Could not verify the update bundle."), error);
+        } else if (request === "local-pack") {
+            if (data) root.packResult = Translation.tr("Update bundle saved to %1.").arg(data.path);
+            else root.packError = root.errorText(Translation.tr("Could not create the update bundle."), error);
+        }
+        root.localRequest = "";
+        if (root.localRefreshPending) Qt.callLater(root.runLocalStatus);
+    }
+
+    function finishLocalTransaction(code: int, normal: bool, error: string): void {
+        const installing = root.operation === "local-install";
+        const rollingBack = root.operation === "rollback";
+        const cancelled = normal && code === 126;
+        if (normal && code === 0) {
+            const operations = installing ? root.localPlan?.operations : rollingBack ? root.localStatus?.rollback?.operations : [];
+            if (installing && root.localPlan?.notes) root.installedNotes = root.localPlan.notes;
+            root.appsApplied = root.appsApplied || Boolean(operations?.some(entry => root.isNativeApp(entry.id)));
+            const daemon = root.progress?.shellDaemonPending === true;
+            const pilot = root.progress?.pilotPending === true;
+            if (pilot) root.appliedVersion = "";
+            root.shellDaemonApplied = root.shellDaemonApplied || daemon;
+            root.restartPending = root.restartPending || daemon || pilot;
+            root.localResult = rollingBack ? Translation.tr("The rollback completed.")
+                : installing ? Translation.tr("The local package transaction completed.")
+                    : Translation.tr("The interrupted package transaction was recovered.");
+            if (error) root.localResult += "\n" + error;
+            if (root.recoveryRequired) root.setRelease(null);
+        } else {
+            root.localError = cancelled ? Translation.tr("Package authorization was cancelled.")
+                : root.errorText(rollingBack ? Translation.tr("Could not roll back the package transaction.")
+                    : installing ? Translation.tr("Could not install the selected packages.")
+                        : Translation.tr("Could not recover the package transaction."), error);
+        }
+        if (!cancelled) {
+            root.localPlan = null;
+            root.localPath = "";
+            root.planReviewed = false;
+            root.officialNeedsCheck = true;
+        }
+        root.operation = "";
+        root.refreshLocalStatus();
+        if (root.automaticCheckDeferred) root.schedule();
+        root.maybeNotify();
+    }
+
     function beginTransaction(kind: string, args: var): void {
-        periodic.stop();
-        root.transactionError = "";
-        root.transactionResult = "";
+        if (["local-install", "rollback", "local-recover"].includes(kind)) {
+            root.localError = "";
+            root.localResult = "";
+        } else {
+            if (root.localPlan) root.clearLocalReview();
+            periodic.stop();
+            root.transactionError = "";
+            root.transactionResult = "";
+        }
         root.progress = null;
         root.operation = kind;
         transactionWorker.exec(["/usr/bin/pkexec", root.helper].concat(args));
     }
 
     function finishTransaction(code: int, normal: bool, error: string): void {
+        if (root.localTransaction) {
+            root.finishLocalTransaction(code, normal, error);
+            return;
+        }
         const recovering = root.operation === "recover";
         if (normal && code === 0) {
             root.installedNotes = root.release.notes || root.installedNotes;
@@ -308,6 +486,7 @@ Singleton {
         }
         root.planReviewed = false;
         root.beginRecheck();
+        if (root.localStatus || root.localStatusError) root.refreshLocalStatus();
     }
 
     function errorText(message: string, error: string): string {
@@ -359,6 +538,7 @@ Singleton {
             const checked = normal && code === 0 ? root.decode(output) : null;
             if (checked) {
                 if (checked.state !== "unsupported") root.lastVerifiedAt = root.lastCheckedAt;
+                root.officialNeedsCheck = false;
                 root.setRelease(checked);
                 root.planError = "";
             } else {
@@ -405,6 +585,7 @@ Singleton {
         root.operation = "";
         root.maybeNotify();
         root.schedule();
+        if (root.localRefreshPending) Qt.callLater(root.runLocalStatus);
     }
 
     function openSettings(): void {
@@ -421,12 +602,12 @@ Singleton {
     }
 
     function maybeNotify(): void {
-        if (!root.notifyEnabled || root.busy || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
+        if (!root.notifyEnabled || root.busy || root.officialNeedsCheck || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
         if (!noticeDelay.running) noticeDelay.start();
     }
 
     function notify(): void {
-        if (!root.notifyEnabled || root.busy || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
+        if (!root.notifyEnabled || root.busy || root.officialNeedsCheck || !root.updateAvailable || root.release.tag === root.lastNotifiedTag) return;
         // Keep the full notes as plain text in Prism. Banners only need a short excerpt.
         const notes = root.release.notes.trim().replace(/</g, "‹").replace(/>/g, "›").replace(/&/g, "＆");
         const chars = Array.from(notes);
@@ -443,7 +624,10 @@ Singleton {
 
     Timer {
         id: periodic
-        onTriggered: root.beginCheck(false)
+        onTriggered: {
+            if (root.localTransaction) root.automaticCheckDeferred = true;
+            else root.beginCheck(false);
+        }
     }
 
     // The family restores notification history and loads translations asynchronously at startup.
@@ -479,11 +663,24 @@ Singleton {
     }
 
     Process {
+        id: localWorker
+        stdout: StdioCollector { id: localOutput }
+        stderr: StdioCollector { id: localFailure }
+        onExited: (code, status) => root.finishLocal(code, status === 0, localOutput.text, localFailure.text.trim())
+        onRunningChanged: if (!running && root.localRequest) {
+            const finished = root.localRequest;
+            Qt.callLater(() => {
+                if (!localWorker.running && root.localRequest === finished) root.finishLocal(-1, false, "", "");
+            });
+        }
+    }
+
+    Process {
         id: transactionWorker
         stdout: SplitParser { onRead: line => root.readProgress(line) }
         stderr: StdioCollector { id: transactionFailure }
         onExited: (code, status) => root.finishTransaction(code, status === 0, transactionFailure.text.trim())
-        onRunningChanged: if (!running && ["transaction", "recover"].includes(root.operation)) {
+        onRunningChanged: if (!running && (root.localTransaction || ["transaction", "recover"].includes(root.operation))) {
             const finished = root.operation;
             Qt.callLater(() => {
                 if (!transactionWorker.running && root.operation === finished) root.finishTransaction(-1, false, "");

@@ -1,4 +1,5 @@
 """Signed Code-Zero platform release and exact-plan transaction (schema 2)."""
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -10,7 +11,10 @@ import shutil
 import subprocess
 import tempfile
 
+import offline_update
+import update_history as history
 import user_config
+from update_history import canonical, digest, durable_write, signature, sync_dir, sync_file
 
 PREFIX = "code-zero-"
 STATE = Path("/var/lib/code-zero/update-v2")
@@ -19,7 +23,9 @@ PACMAN_DB = Path("/var/lib/pacman")
 PACMAN_GPG = Path("/etc/pacman.d/gnupg")
 PACMAN_LOG = Path("/var/log/pacman.log")
 PACMAN_HOOKS = Path("/etc/pacman.d/hooks")
-NATIVE = Path("/usr/lib/code-zero/alpm-transaction")
+NATIVE = Path(__file__).resolve().with_name("alpm-transaction")
+if not NATIVE.is_file():
+    NATIVE = Path("/usr/lib/code-zero/alpm-transaction")
 NAME = re.compile(r"[a-z0-9][a-z0-9+_.-]{0,79}\Z")
 PKG_VERSION = re.compile(r"(?:[1-9][0-9]*:)?[A-Za-z0-9][A-Za-z0-9.+_]*-[0-9]+(?:\.[0-9]+)?\Z")
 PROTECTED = frozenset({"hyprland", "pacman", "glibc", "filesystem", "base", "bash", "python", "systemd",
@@ -27,14 +33,6 @@ PROTECTED = frozenset({"hyprland", "pacman", "glibc", "filesystem", "base", "bas
 PILOT = "ryoku-style-x-pilot"
 SHELL = "ryoku-shell"
 MODES = frozenset({"required", "optional", "if-installed"})
-
-
-def canonical(obj):
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def digest(obj):
-    return hashlib.sha256(canonical(obj)).hexdigest()
 
 
 def unique_object(pairs):
@@ -179,8 +177,28 @@ def signed_record(legacy, directory, path):
 
 
 def journal():
-    path = STATE / "journal.json"
-    return json.loads(path.read_bytes()) if path.is_file() else None
+    return history.read_json(STATE / "journal.json")
+
+
+def pending(record):
+    return record and record["phase"] in ("transaction", "interrupted")
+
+
+def pending_private():
+    record = journal()
+    return bool(pending(record) and record.get("mode", "official") != "official")
+
+
+def recovery_description(legacy):
+    record = journal()
+    affected = set(record["add"]) | set(record["remove"])
+    installed = read_versions(legacy).get(PILOT, "")
+    return {"schema": 2, "state": "recovery", "installed": installed, "version": installed,
+            "notes": "", "tag": "", "digest": record["digest"], "operations": [], "planDigest": "",
+            "shellDaemonPending": SHELL in affected, "pilotPending": PILOT in affected, "apps": [],
+            "components": [], "configuration": [], "configDigest": "", "configurationPending": False,
+            "configurationAvailable": False, "configurationError": "",
+            "recovery": "Uma transação anterior pode estar incompleta. Recupere o lote assinado já verificado."}
 
 
 def expected_plan(legacy, release, signed, optional):
@@ -195,7 +213,7 @@ def expected_plan(legacy, release, signed, optional):
 def describe(legacy, release, signed, optional):
     manifest, rows, add, remove, exact, installed = expected_plan(legacy, release, signed, optional)
     outstanding = journal()
-    recovery = outstanding and outstanding["phase"] in ("transaction", "interrupted")
+    recovery = pending(outstanding)
     plan = release["plans"].get(os.uname().machine)
     rules = plan["configuration"] if plan else []
     required_packages = any(row["required"] for row in rows)
@@ -211,7 +229,7 @@ def describe(legacy, release, signed, optional):
         for rule, row in zip(rules, config["rows"]):
             if rule["kind"] == "materialize" and row["state"] == "applied":
                 row.update(state="waiting", detail="")
-    pending = bool(config_error) or any(row["state"] not in {"applied", "kept", "acknowledged"} for row in config["rows"])
+    config_pending = bool(config_error) or any(row["state"] not in {"applied", "kept", "acknowledged"} for row in config["rows"])
     if recovery:
         add = outstanding["add"]
     state = "recovery" if recovery else "unsupported" if not plan else "available" if rows else "current"
@@ -219,7 +237,7 @@ def describe(legacy, release, signed, optional):
             "version": release["version"], "notes": release["notes"], "tag": release["tag"], "digest": manifest,
             "operations": rows, "planDigest": exact, "shellDaemonPending": SHELL in add,
             "pilotPending": PILOT in add, "apps": [], "components": [], "configuration": config["rows"],
-            "configDigest": config["digest"], "configurationPending": pending,
+            "configDigest": config["digest"], "configurationPending": config_pending,
             "configurationAvailable": bool(rules) and not (recovery or config_error or required_packages),
             "configurationError": config_error,
             "recovery": ("Uma transação anterior pode estar incompleta. Recupere o lote assinado já verificado."
@@ -229,7 +247,9 @@ def describe(legacy, release, signed, optional):
 def discover(legacy, directory, tag=None, manifest=None):
     accepted = signed_record(legacy, directory, STATE / "accepted.asc")
     previous = journal()
-    if previous and previous["phase"] in ("transaction", "interrupted"):
+    if pending(previous):
+        if previous.get("mode", "official") != "official":
+            return (STATE / "accepted.asc", accepted) if accepted else None
         signed = STATE / "staged.asc"
         release = signed_record(legacy, directory, signed)
         require(release is not None, "A transação interrompida perdeu o manifesto local.")
@@ -259,64 +279,239 @@ def emit(stage, **values):
             os.close(out)
 
 
-def durable_write(path, data, mode=0o644):
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".write-")
-    try:
-        with os.fdopen(fd, "wb") as file:
-            os.fchmod(file.fileno(), mode)
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(tmp, path)
-        sync_dir(path.parent)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
-
-
-def sync_dir(path):
-    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 @contextlib.contextmanager
 def exclusive():
-    STATE.mkdir(parents=True, exist_ok=True, mode=0o755)
+    require(os.geteuid() == 0, "A instalação exige autorização do sistema (pkexec).")
+    history.system_dir(STATE)
     with (STATE / "transaction.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("Já existe uma instalação Code-Zero em andamento.") from exc
-        yield
+        yield lock.fileno()
+
+
+def snapshots(installed, names):
+    return {name: history.package_snapshot(PACMAN_DB, name, installed.get(name)) for name in names}
+
+
+def verify_checksum(legacy, package, asset):
+    require(package.stat().st_size == asset["size"] and legacy.sha256(package) == asset["sha256"],
+            f"{asset['package']}: o arquivo diverge do manifesto assinado.")
 
 
 def verify_archive(legacy, directory, package, asset):
-    require(package.stat().st_size == asset["size"] and legacy.sha256(package) == asset["sha256"],
-            f"{asset['package']}: o arquivo diverge do manifesto assinado.")
-    legacy.verify(directory, package.with_name(package.name + ".sig"), package=package)
+    verify_checksum(legacy, package, asset)
+    legacy.verify(directory, signature(package), package=package)
 
 
-def native(legacy, add, remove, cache, *, recovering=False):
-    command = [str(NATIVE), str(PACMAN_ROOT), str(PACMAN_DB), str(PACMAN_GPG), str(PACMAN_LOG),
-               str(PACMAN_HOOKS), os.uname().machine]
-    installed = read_versions(legacy) if recovering else {}
-    for name, record in add.items():
-        asset = record["asset"]
-        old = record["from"]
-        if recovering:
-            actual = installed.get(name, "-")
-            require(actual in {old, asset["version"]}, f"{name}: a versão local diverge do registro de recuperação.")
-            old = actual
-        command += ["--add", str(cache / asset["name"]), old, name, asset["version"]]
-    for name, version in remove.items():
-        if recovering and name not in installed:
+def native_command():
+    return [str(NATIVE), str(PACMAN_ROOT), str(PACMAN_DB), str(PACMAN_GPG), str(PACMAN_LOG),
+            str(PACMAN_HOOKS), os.uname().machine]
+
+
+def native_check(legacy, archive, asset):
+    legacy.run(*native_command(), "--check-archive", str(archive), asset["sha256"], asset["package"], asset["version"])
+
+
+def tar_member(legacy, package, member, *, optional=False):
+    try:
+        return legacy.run("/usr/bin/bsdtar", "-xqOf", str(package), member)
+    except legacy.UpdateError:
+        if optional:
+            return None
+        raise
+
+
+def member_digest(legacy, package, member):
+    data = tar_member(legacy, package, member, optional=True)
+    return hashlib.sha256(data).hexdigest() if data is not None else "-"
+
+
+def archive_ref(legacy, package, asset, mode, fingerprint="", build=""):
+    mtree = member_digest(legacy, package, ".MTREE")
+    require(mtree != "-", f"{asset['package']}: o pacote não contém um inventário para a reversão exata.")
+    return {"asset": asset, "mode": mode, "fingerprint": fingerprint, "build": build,
+            "mtree": mtree, "script": member_digest(legacy, package, ".INSTALL")}
+
+
+def matches_archive(legacy, package, ref, snapshot):
+    if snapshot["mtree"] == "-" or ref["mtree"] != snapshot["mtree"] or ref["script"] != snapshot["script"]:
+        return False
+    pkginfo = {}
+    for line in tar_member(legacy, package, ".PKGINFO").decode().splitlines():
+        if " = " in line and not line.startswith("#"):
+            key, value = line.split(" = ", 1)
+            pkginfo.setdefault(key, []).append(value)
+    for desc, key in (("NAME", "pkgname"), ("VERSION", "pkgver"), ("BASE", "pkgbase"), ("ARCH", "arch"),
+                      ("BUILDDATE", "builddate"), ("PACKAGER", "packager"), ("DESC", "pkgdesc"), ("URL", "url"),
+                      ("DEPENDS", "depend"), ("OPTDEPENDS", "optdepend"), ("PROVIDES", "provides"),
+                      ("CONFLICTS", "conflict"), ("REPLACES", "replaces"), ("GROUPS", "group"), ("LICENSE", "license")):
+        if snapshot["metadata"].get(f"%{desc}%", []) != pkginfo.get(key, []):
+            return False
+    return True
+
+
+def verify_ref(legacy, directory, package, ref, *, baseline=False):
+    asset = ref["asset"]
+    if ref["mode"] in history.SCOPED:
+        verify_checksum(legacy, package, asset)
+        fingerprint = offline_update.verify(legacy, directory, signature(package), package=package, mode=ref["mode"])
+        require(fingerprint == ref["fingerprint"], "A chave do arquivo não confere com o registro da instalação.")
+    elif ref["mode"] == "official":
+        verify_archive(legacy, directory, package, asset)
+    else:
+        verify_checksum(legacy, package, asset)
+    if baseline and ref["mode"] not in history.SCOPED:
+        native_check(legacy, package, asset)
+
+
+def official_fetch(legacy, directory, cache, tag, asset):
+    path = cache / asset["name"]
+    base = f"{legacy.ORIGIN}/download/{tag}/{path.name}"
+    legacy.fetch(base, path, asset["size"])
+    legacy.fetch(base + ".sig", signature(path), legacy.MAX_SIGNATURE)
+    verify_archive(legacy, directory, path, asset)
+    return path
+
+
+def cache_signatures(legacy, source, work, name, version):
+    detached = signature(source)
+    output = signature(work / source.name)
+    if detached.is_file():
+        try:
+            history.copy_bounded(detached, output, legacy.MAX_SIGNATURE)
+        except (OSError, ValueError):
+            output.unlink(missing_ok=True)
+        else:
+            yield
+            output.unlink()
+    # Sync database signatures are only hints; native ALPM independently
+    # validates the detached signature against the archive and Pacman trust.
+    member = f"{name}-{version}/desc"
+    for db in (PACMAN_DB / "sync").glob("*.db"):
+        data = tar_member(legacy, db, member, optional=True)
+        if not data:
+            continue
+        _, found, body = data.partition(b"\n%PGPSIG%\n")
+        if found:
+            encoded = body.split(b"\n", 1)[0]
+            try:
+                raw = base64.b64decode(encoded, validate=True) if len(encoded) <= 2 * legacy.MAX_SIGNATURE else b""
+            except ValueError:
+                continue
+            if 0 < len(raw) <= legacy.MAX_SIGNATURE:
+                output.write_bytes(raw)
+                yield
+                output.unlink()
+
+
+def cached_baseline(legacy, work, name, snapshot):
+    cache = PACMAN_ROOT / "var/cache/pacman/pkg"
+    version = snapshot["version"]
+    arch = snapshot["metadata"].get("%ARCH%", [""])[0]
+    stem = f"{name}-{version.split(':')[-1]}-{arch}.pkg.tar"
+    for extension in (".zst", ".xz", ".gz", ".bz2", ""):
+        source = cache / (stem + extension)
+        if not source.is_file():
+            continue
+        package = work / source.name
+        try:
+            history.copy_bounded(source, package, legacy.MAX_PACKAGE)
+        except (OSError, ValueError):
+            continue
+        asset = {"package": name, "name": package.name, "version": version, "size": package.stat().st_size,
+                 "sha256": legacy.sha256(package), "role": "owned" if owned(name) else "dependency",
+                 "mode": "required", "description": name}
+        for _ in cache_signatures(legacy, source, work, name, version):
+            try:
+                native_check(legacy, package, asset)
+            except legacy.UpdateError:
+                continue
+            try:
+                ref = archive_ref(legacy, package, asset, "native")
+            except ValueError:
+                break
+            if matches_archive(legacy, package, ref, snapshot):
+                # The verified signature remains until the staged copy is retained.
+                return package, ref
+            break
+    return None
+
+
+def backup(legacy, directory, store, prior, live, *, official=False):
+    result = {}
+    accepted = None
+    for name, snapshot in live.items():
+        if snapshot is None:
+            result[name] = None
+            continue
+        known = prior.get(name)
+        with tempfile.TemporaryDirectory(dir=STATE, prefix=".backup-") as staging:
+            work = Path(staging)
+            if known and (history.matches_snapshot(known, snapshot) or history.matches_snapshot(known, snapshot, exact=False)):
+                ref = known["ref"]
+                package = store.stage(ref, work)
+                verify_ref(legacy, directory, package, ref, baseline=True)
+                require(history.matches_snapshot(known, snapshot) or matches_archive(legacy, package, ref, snapshot),
+                        f"{name}: o pacote armazenado não corresponde à instalação atual.")
+            else:
+                found = cached_baseline(legacy, work, name, snapshot)
+                if found:
+                    package, ref = found
+                else:
+                    if official and accepted is None:
+                        accepted = signed_record(legacy, directory, STATE / "accepted.asc") or {}
+                    plan = (accepted or {}).get("plans", {}).get(os.uname().machine, {})
+                    asset = next((asset for asset in plan.get("packages", [])
+                                  if asset["package"] == name and asset["version"] == snapshot["version"]), None)
+                    require(asset is not None,
+                            f"{name}: falta o pacote original exato e assinado para reversão. "
+                            "Disponibilize o pacote no cache do Pacman ou importe a base oficial assinada.")
+                    package = official_fetch(legacy, directory, work, accepted["tag"], asset)
+                    native_check(legacy, package, asset)
+                    ref = archive_ref(legacy, package, asset, "official", legacy.SIGNER, accepted["tag"])
+                    require(matches_archive(legacy, package, ref, snapshot),
+                            f"{name}: o pacote da base aceita não corresponde à instalação atual.")
+                store.retain(ref, package)
+            result[name] = history.receipt(ref, snapshot)
+    return result
+
+
+def archive_cache(record, *, fresh=False):
+    cache = STATE / ("rollback-archives" if record["mode"] == "rollback" else "archives")
+    if fresh and cache.exists():
+        shutil.rmtree(cache)
+    return history.private_dir(cache)
+
+
+def native(legacy, record, cache, live, lock_fd):
+    command = native_command()
+    for name, row in record["add"].items():
+        asset = row["asset"]
+        current = live.get(name)
+        scoped = row.get("ref", {}).get("mode") in history.SCOPED
+        command += ["--verified-add" if scoped else "--add", str(cache / asset["name"])]
+        if scoped:
+            command.append(asset["sha256"])
+        expected = current["version"] if current else "-" if name in live else row["from"]
+        command += [expected, name, asset["version"]]
+        if name in live:
+            command += ["--guard", current["identity"] if current else "-"]
+        if "reason" in row:
+            command += ["--reason", row["reason"]]
+    for name, version in record["remove"].items():
+        current = live.get(name)
+        if name in live and current is None:
+            command += ["--expect-absent", name]
             continue
         command += ["--remove", name, version]
+        if current:
+            command += ["--guard", current["identity"]]
     if len(command) == 7:
         return 0
-    with subprocess.Popen(command, env=legacy.INSTALL_ENV, stdin=subprocess.DEVNULL,
+    env = {**legacy.INSTALL_ENV, "CODE_ZERO_UPDATE_LOCK_FD": str(lock_fd)}
+    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, pass_fds=(lock_fd,),
                           stdout=subprocess.PIPE, text=True, start_new_session=True) as process:
         for line in process.stdout:
             if line.strip() == "transaction":
@@ -324,14 +519,44 @@ def native(legacy, add, remove, cache, *, recovering=False):
         return process.wait()
 
 
-def finish_transaction(legacy, record, cache, *, recovering=False):
+def check_official_high_water(legacy, directory, record):
+    accepted_path = STATE / "accepted.asc"
+    accepted = signed_record(legacy, directory, accepted_path)
+    if accepted:
+        order = legacy.version_cmp(record["tag"].removeprefix(PREFIX), accepted["version"])
+        require(order >= 0 and (order != 0 or legacy.sha256(accepted_path) == record["digest"]),
+                "A recuperação não pode baixar ou alterar a versão já aceita do canal oficial.")
+
+
+def publish_history(store, record, live):
+    state = store.read()
+    after = {}
+    for name, ref in record["targets"].items():
+        after[name] = history.receipt(ref, live[name]) if ref else None
+        if ref:
+            state["installed"][name] = after[name]
+        else:
+            state["installed"].pop(name, None)
+    if record["mode"] == "rollback":
+        previous = record["keepLatest"]
+        if previous:
+            restored = {name: after[name] if name in after and row and after[name]
+                        and row["ref"] == after[name]["ref"] else row for name, row in previous["after"].items()}
+            previous = history.checkpoint(previous["label"], previous["before"], restored)
+        state["latest"] = previous
+    else:
+        state["latest"] = history.checkpoint(record["label"], record["before"], after)
+    store.write(state)
+
+
+def finish_transaction(legacy, record, cache, signed, live, lock_fd, *, recovering=False, rejected_record=None):
     path = STATE / "journal.json"
     add, remove = record["add"], record["remove"]
     record["phase"] = "transaction"
     durable_write(path, canonical(record))
     emit("prepare")
     try:
-        status = native(legacy, add, remove, cache, recovering=recovering)
+        status = native(legacy, record, cache, live, lock_fd)
         if status == 1 and not recovering:
             record["phase"] = "rejected"
             raise ValueError("O Pacman rejeitou o plano antes de aplicar mudanças. Consulte os detalhes.")
@@ -340,65 +565,271 @@ def finish_transaction(legacy, record, cache, *, recovering=False):
         installed = read_versions(legacy)
         require(all(installed.get(name) == row["asset"]["version"] for name, row in add.items())
                 and not (remove.keys() & installed.keys()), "O banco do Pacman não confirmou o resultado esperado.")
-        durable_write(STATE / "accepted.asc", (STATE / "staged.asc").read_bytes())
+        if "targets" in record:
+            result = snapshots(installed, record["targets"])
+            require(all((result[name] is None) if not ref else
+                        (result[name] is not None and result[name]["version"] == ref["asset"]["version"]
+                         and result[name]["mtree"] == ref["mtree"] and result[name]["script"] == ref["script"])
+                        for name, ref in record["targets"].items()),
+                    "A identidade final dos pacotes não corresponde ao conteúdo verificado.")
+            publish_history(history.History(STATE), record, result)
+        if record.get("mode", "official") == "official":
+            durable_write(STATE / "accepted.asc", signed.read_bytes())
         record["phase"] = "done"
     finally:
         if record["phase"] == "transaction":
             record["phase"] = "interrupted"
-        durable_write(path, canonical(record))
-    emit("done")
+        durable_write(path, canonical(rejected_record if rejected_record and record["phase"] == "rejected" else record))
+    touched = set(add) | set(remove)
+    emit("done", pilotPending=PILOT in touched, shellDaemonPending=SHELL in touched)
+
+
+def start_transaction(legacy, directory, record, cache, signed, live, lock_fd):
+    store = history.History(STATE)
+    state = store.read()
+    record["before"] = backup(legacy, directory, store, state["installed"], live, official=record["mode"] == "official")
+    record["previousLatest"] = state["latest"]
+    record["targets"] = {name: None for name in record["remove"]}
+    for row in record["add"].values():
+        ref = row["ref"]
+        package = cache / row["asset"]["name"]
+        sync_file(package)
+        sync_file(signature(package))
+        store.retain(ref, package)
+        record["targets"][row["asset"]["package"]] = ref
+    sync_dir(cache)
+    if record["mode"] == "official":
+        durable_write(STATE / "staged.asc", signed.read_bytes())
+    else:
+        store.retain_manifest(record["digest"], signed)
+    finish_transaction(legacy, record, cache, signed, live, lock_fd)
+    shutil.rmtree(cache)
 
 
 def install(legacy, directory, tag, manifest, exact, optional):
-    with exclusive():
-        previous = journal()
-        require(not previous or previous["phase"] not in ("transaction", "interrupted"), "Recupere a transação anterior primeiro.")
+    with exclusive() as lock_fd:
+        require(not pending(journal()), "Recupere a transação anterior primeiro.")
         found = discover(legacy, directory, tag, manifest)
         require(found is not None, "O canal Code-Zero ainda não tem uma release pública.")
         signed, release = found
-        _, rows, add, remove, expected, _ = expected_plan(legacy, release, signed, optional)
+        _, rows, add, remove, expected, installed = expected_plan(legacy, release, signed, optional)
         require(expected == exact, "O plano de instalação mudou; consulte novamente.")
         require(not any(row["selected"] and row["action"] == "blocked" for row in rows), "O plano contém uma substituição incompatível.")
         require(add or remove, "Não há operações de pacote selecionadas.")
-        cache = STATE / "archives"
-        if cache.exists():
-            shutil.rmtree(cache)
-        cache.mkdir(mode=0o700)
-        for index, record in enumerate(add.values(), 1):
-            asset = record["asset"]
-            path = cache / asset["name"]
-            base = f"{legacy.ORIGIN}/download/{tag}"
+        record = {"mode": "official", "label": tag, "tag": tag, "digest": manifest,
+                  "optional": optional, "add": add, "remove": remove}
+        live = snapshots(installed, add.keys() | remove.keys())
+        cache = archive_cache(record, fresh=True)
+        for index, row in enumerate(add.values(), 1):
+            asset = row["asset"]
             emit("download", package=asset["package"], completed=index - 1, total=len(add))
-            legacy.fetch(f"{base}/{path.name}", path, asset["size"])
-            legacy.fetch(f"{base}/{path.name}.sig", path.with_name(path.name + ".sig"), legacy.MAX_SIGNATURE)
-            verify_archive(legacy, directory, path, asset)
-            for artifact in (path, path.with_name(path.name + ".sig")):
-                with artifact.open("rb") as file:
-                    os.fsync(file.fileno())
+            path = official_fetch(legacy, directory, cache, tag, asset)
+            row["ref"] = archive_ref(legacy, path, asset, "official", legacy.SIGNER, tag)
             emit("verified", package=asset["package"], completed=index, total=len(add))
+        start_transaction(legacy, directory, record, cache, signed, live, lock_fd)
+
+
+def local_details(legacy, bundle):
+    arch = os.uname().machine
+    installed = read_versions(legacy)
+    live = snapshots(installed, bundle.entries.keys())
+    rows, add = [], {}
+    for name, asset in sorted(bundle.entries.items()):
+        version = installed.get(name)
+        detail = asset["description"]
+        if bundle.arch != arch:
+            problem = f"Arquitetura incompatível: {bundle.arch}; o sistema usa {arch}."
+        elif not version:
+            problem = "O pacote precisa estar instalado."
+        elif version != asset["version"]:
+            problem = "O conteúdo local precisa manter exatamente a versão instalada."
+        else:
+            problem = ""
+        rows.append({"id": name, "name": name, "action": "blocked" if problem else "update", "from": version or "",
+                     "to": asset["version"], "required": True, "selected": True,
+                     "description": f"{detail} {problem}" if problem else detail})
+        if not problem:
+            add[name] = {"asset": asset, "from": version}
+    exact = digest({"media": bundle.digest, "arch": arch, "rows": rows,
+                    "installed": {name: value["identity"] if value else "-" for name, value in live.items()}})
+    plan = {"mode": bundle.mode, "build": bundle.build, "fingerprint": bundle.fingerprint, "digest": bundle.digest,
+            "planDigest": exact, "arch": bundle.arch, "notes": bundle.notes,
+            "compatible": bool(rows) and len(add) == len(rows) and not pending(journal()), "operations": rows,
+            "shellDaemonPending": SHELL in add, "pilotPending": PILOT in add}
+    return plan, add, live
+
+
+def local_plan(legacy, directory, bundle):
+    return local_details(legacy, bundle)[0]
+
+
+def local_install(legacy, directory, bundle, digest, exact):
+    with exclusive() as lock_fd:
+        require(not pending(journal()), "Recupere a transação anterior primeiro.")
+        plan, add, live = local_details(legacy, bundle)
+        require(bundle.mode in history.SCOPED and plan["compatible"], "O pacote local contém operações incompatíveis.")
+        require(plan["digest"] == digest and plan["planDigest"] == exact, "O plano local mudou; consulte novamente.")
+        channel = "Desenvolvimento" if bundle.mode == "development" else "Local"
+        record = {"mode": bundle.mode, "label": f"{channel} · {bundle.build}", "fingerprint": bundle.fingerprint,
+                  "digest": digest, "add": add, "remove": {}}
+        cache = archive_cache(record, fresh=True)
+        for index, row in enumerate(add.values(), 1):
+            asset = row["asset"]
+            bundle.stage(asset, cache)
+            row["ref"] = archive_ref(legacy, cache / asset["name"], asset, bundle.mode, bundle.fingerprint, bundle.build)
+            emit("verified", package=asset["package"], completed=index, total=len(add))
+        start_transaction(legacy, directory, record, cache, bundle.signed, live, lock_fd)
+
+
+def target_receipts(record):
+    return {name: {"ref": ref} if ref else None for name, ref in record["targets"].items()}
+
+
+def matches_partial(live, before, after):
+    if live is None:
+        # The ALPM database entry can be absent between removal and installation.
+        return True
+    return any(prior and prior["ref"]["asset"]["version"] == live["version"]
+               and (prior.get("identity") == live["identity"] or (
+                   prior["ref"]["mtree"] == live["mtree"] and prior["ref"]["script"] == live["script"]))
+               for prior in (before, after))
+
+
+def rollback_plan(record, state, installed):
+    if pending(record):
+        if "before" not in record or record["mode"] == "rollback":
+            return None, {}
+        before, after = record["before"], target_receipts(record)
+        live = snapshots(installed, before)
+        if not all(matches_partial(live[name], before[name], after[name]) for name in before):
+            return None, live
+        point = history.checkpoint(f"Desfazer transação interrompida · {record['label']}", before, after)
+        point["digest"] = digest([point["digest"], {name: row["identity"] if row else "-" for name, row in live.items()}])
+    else:
+        point = state["latest"]
+        if not point:
+            return None, {}
+        live = snapshots(installed, point["before"])
+        if not all(history.matches_snapshot(point["after"][name], live[name]) for name in live):
+            return None, live
+    return point, live
+
+
+def local_status(legacy):
+    record = journal()
+    state = history.History(STATE).read()
+    installed = read_versions(legacy)
+    point, live = rollback_plan(record, state, installed)
+    private = {name: row for name, row in state["installed"].items() if row["ref"]["mode"] in history.SCOPED}
+    local = [{"package": name, "mode": ref["mode"], "build": ref["build"]}
+             for name, row in sorted(private.items()) for ref in (row["ref"],)
+             if history.matches_snapshot(row, history.package_snapshot(PACMAN_DB, name, installed.get(name)))]
+    rollback = {"digest": point["digest"], "label": point["label"],
+                "operations": history.operations(point["after"], point["before"], live)} if point else None
+    return {"supported": True, "recovery": bool(pending(record)), "rollback": rollback, "installedLocal": local}
+
+
+def rollback(legacy, directory, digest):
+    with exclusive() as lock_fd:
+        previous = journal()
+        store = history.History(STATE)
+        point, live = rollback_plan(previous, store.read(), read_versions(legacy))
+        require(point and point["digest"] == digest, "O ponto de reversão mudou ou não corresponde aos pacotes instalados.")
+        record = {"mode": "rollback", "digest": digest, "label": point["label"], "add": {}, "remove": {},
+                  "before": point["after"], "targets": {}, "keepLatest": previous["previousLatest"] if pending(previous) else None}
+        cache = archive_cache(record, fresh=True)
+        for name, target in point["before"].items():
+            current = live[name]
+            record["targets"][name] = target["ref"] if target else None
+            if not target:
+                record["remove"][name] = current["version"] if current else "-"
+                continue
+            ref = target["ref"]
+            package = store.stage(ref, cache)
+            verify_ref(legacy, directory, package, ref)
+            record["add"][name] = {"asset": ref["asset"], "ref": ref,
+                                   "from": current["version"] if current else "-", "reason": target["reason"]}
         sync_dir(cache)
-        durable_write(STATE / "staged.asc", signed.read_bytes())
-        finish_transaction(legacy, {"tag": tag, "digest": manifest, "optional": optional, "add": add, "remove": remove}, cache)
+        # If preparation fails, the prior interrupted update must remain recoverable.
+        finish_transaction(legacy, record, cache, None, live, lock_fd,
+                           rejected_record=previous if pending(previous) else None)
         shutil.rmtree(cache)
+        previous_cache = STATE / "archives"
+        if previous_cache.exists():
+            shutil.rmtree(previous_cache)
+
+
+def seed(legacy, directory, bundle):
+    with exclusive():
+        require(not pending(journal()), "Recupere a transação anterior primeiro.")
+        require(bundle.mode == "official" and bundle.arch == os.uname().machine, "A base exige uma mídia oficial compatível.")
+        store = history.History(STATE)
+        state = store.read()
+        installed = read_versions(legacy)
+        seeded = False
+        with tempfile.TemporaryDirectory(dir=STATE, prefix=".seed-") as stage:
+            work = Path(stage)
+            for name, asset in bundle.entries.items():
+                if installed.get(name) != asset["version"]:
+                    continue
+                snapshot = history.package_snapshot(PACMAN_DB, name, installed[name])
+                bundle.stage(asset, work)
+                package = work / asset["name"]
+                ref = archive_ref(legacy, package, asset, "official", bundle.fingerprint, bundle.build)
+                if matches_archive(legacy, package, ref, snapshot):
+                    native_check(legacy, package, asset)
+                    store.retain(ref, package)
+                    state["installed"][name] = history.receipt(ref, snapshot)
+                    seeded = True
+        require(seeded, "Nenhum pacote da base corresponde à instalação atual.")
+        store.retain_manifest(bundle.digest, bundle.signed)
+        store.write(state)
+        emit("done")
 
 
 def recover(legacy, directory):
-    with exclusive():
+    with exclusive() as lock_fd:
         record = journal()
-        require(record and record["phase"] in ("transaction", "interrupted"), "Não há transação interrompida para recuperar.")
-        signed = STATE / "staged.asc"
-        release = signed_record(legacy, directory, signed)
-        require(release and release["tag"] == record["tag"] and legacy.sha256(signed) == record["digest"],
-                "O manifesto registrado para recuperação não confere.")
-        plan = release["plans"][os.uname().machine]
-        assets = {entry["package"]: entry for entry in plan["packages"]}
-        cache = STATE / "archives"
-        for name, row in record["add"].items():
-            asset = row["asset"]
-            require(assets.get(name) == asset, "O registro de recuperação diverge do manifesto assinado.")
-            verify_archive(legacy, directory, cache / asset["name"], asset)
-        finish_transaction(legacy, record, cache, recovering=True)
+        require(pending(record), "Não há transação interrompida para recuperar.")
+        mode = record.get("mode", "official")
+        cache = archive_cache({"mode": mode})
+        store = history.History(STATE)
+        signed = None
+        if mode == "official":
+            signed = STATE / "staged.asc"
+            release = signed_record(legacy, directory, signed)
+            require(release and release["tag"] == record["tag"] and legacy.sha256(signed) == record["digest"],
+                    "O manifesto registrado para recuperação não confere.")
+            check_official_high_water(legacy, directory, record)
+            assets = {entry["package"]: entry for entry in release["plans"][os.uname().machine]["packages"]}
+            for name, row in record["add"].items():
+                asset = row["asset"]
+                require(assets.get(name) == asset, "O registro de recuperação diverge do manifesto assinado.")
+                verify_archive(legacy, directory, cache / asset["name"], asset)
+        else:
+            if mode in history.SCOPED:
+                signed = store.manifest(record["digest"])
+                require(legacy.sha256(signed) == record["digest"] and
+                        offline_update.verify(legacy, directory, signed, mode=mode) == record["fingerprint"],
+                        "O manifesto registrado para recuperação não confere.")
+            for row in record["add"].values():
+                verify_ref(legacy, directory, cache / row["asset"]["name"], row["ref"])
+        installed = read_versions(legacy)
+        live = snapshots(installed, record["targets"].keys() if "targets" in record else record["add"].keys() | record["remove"].keys())
+        if "targets" in record:
+            target = target_receipts(record)
+            for name, snapshot in live.items():
+                require(matches_partial(snapshot, record["before"][name], target[name]),
+                        f"{name}: a identidade local diverge do registro de recuperação.")
+        else:
+            for name, row in record["add"].items():
+                actual = installed.get(name, "-")
+                require(actual in {row["from"], row["asset"]["version"]},
+                        f"{name}: a versão local diverge do registro de recuperação.")
+        finish_transaction(legacy, record, cache, signed, live, lock_fd, recovering=True)
         shutil.rmtree(cache)
+        if mode == "rollback" and (STATE / "archives").exists():
+            shutil.rmtree(STATE / "archives")
 
 
 def configure(legacy, directory, tag, manifest, config_digest, selections):

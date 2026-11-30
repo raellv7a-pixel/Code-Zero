@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Check the signed Style-X channel or install the exact reviewed release."""
 
+import argparse
 import fcntl
 import hashlib
 import importlib
@@ -11,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from types import SimpleNamespace
 
 
@@ -58,6 +60,73 @@ def platform():
     finally:
         sys.path.pop(0)
     return module, SimpleNamespace(**globals())
+
+
+def offline(args):
+    operation, *operands = args
+    privileged = operation in {"local-install", "local-seed", "rollback"}
+    if privileged and os.geteuid() != 0:
+        raise UpdateError("A operação exige autorização do sistema (pkexec ou sudo no terminal).")
+    if operation in {"local-pack", "local-export-official"} and os.geteuid() == 0:
+        raise UpdateError("Gere o pacote com seu usuário, não como root.")
+    implementation, legacy = platform()
+    # The Python import path is restored before handling any user operands.
+    media = sys.modules["offline_update"]
+    if operation == "local-status" and not operands:
+        result = implementation.local_status(legacy)
+        result.update(supported=True, localTrusted=media.trusted("local"),
+                      developmentTrusted=media.trusted("development"))
+    else:
+        with tempfile.TemporaryDirectory(prefix="code-zero-offline-", dir="/var/tmp" if privileged else None) as tmp:
+            directory = Path(tmp)
+            if operation == "local-pack":
+                parser = argparse.ArgumentParser(prog="code-zero-update local-pack")
+                parser.add_argument("--development", action="store_true")
+                parser.add_argument("--key", default="")
+                parser.add_argument("--revision", default="")
+                parser.add_argument("output")
+                parser.add_argument("notes")
+                parser.add_argument("archives", nargs="+")
+                selected = parser.parse_args(operands)
+                result = media.make_local(legacy, directory, selected.output, selected.notes, selected.archives,
+                                          mode="development" if selected.development else "local",
+                                          key=selected.key, revision=selected.revision)
+            elif operation == "local-export-official" and len(operands) == 2:
+                result = media.export_official(legacy, directory, *operands)
+            elif operation == "rollback" and len(operands) == 1 and matches(DIGEST, operands[0]):
+                return implementation.rollback(legacy, directory, operands[0])
+            elif ((operation in {"local-plan", "local-seed"} and len(operands) == 1) or
+                  (operation == "local-install" and len(operands) == 3 and
+                   all(matches(DIGEST, value) for value in operands[1:]))):
+                with media.open_bundle(legacy, directory, operands[0]) as bundle:
+                    if operation == "local-seed":
+                        return implementation.seed(legacy, directory, bundle)
+                    if bundle.mode == "official":
+                        raise UpdateError("O lote oficial só pode preparar o backup local (local-seed).")
+                    if operation == "local-install":
+                        return implementation.local_install(legacy, directory, bundle, *operands[1:])
+                    payload = directory / "verified"
+                    payload.mkdir(mode=0o700)
+                    for asset in bundle.entries.values():
+                        package = bundle.stage(asset, payload)
+                        info = media.package_info(package)
+                        if (info["pkgname"], info["pkgver"], info["arch"]) not in {
+                            (asset["package"], asset["version"], bundle.arch),
+                            (asset["package"], asset["version"], "any"),
+                        } or not asset["name"].endswith("-" + info["arch"] + ".pkg.tar.zst"):
+                            raise UpdateError(f"{package.name}: a identidade interna diverge do manifesto.")
+                    result = implementation.local_plan(legacy, directory, bundle)
+                    result["integrity"] = "verified"
+            else:
+                raise UpdateError("Uso: local-status | local-plan ARQUIVO | local-install ARQUIVO SHA256 PLANO"
+                                  " | local-pack SAÍDA NOTAS PACOTES... | local-export-official DIR SAÍDA"
+                                  " | local-seed ARQUIVO | rollback SHA256")
+    print(json.dumps(result, ensure_ascii=False))
+
+
+OFFLINE_COMMANDS = {"local-status", "local-plan", "local-install", "local-pack",
+                    "local-export-official", "local-seed", "rollback"}
+
 
 class UpdateError(Exception):
     pass
@@ -309,6 +378,9 @@ def check(directory):
     current = installed.get(PACKAGE)
     if not current or not newer(PLATFORM_BOOTSTRAP, current):
         implementation, legacy = platform()
+        if implementation.pending_private():
+            print(json.dumps(implementation.recovery_description(legacy), ensure_ascii=False))
+            return
         found = implementation.discover(legacy, directory)
         if found:
             signed, release = found
@@ -382,6 +454,8 @@ def install(directory, tag, digest):
 
 
 def main(args):
+    if args and args[0] in OFFLINE_COMMANDS:
+        return offline(args)
     is_check = args == ["check"]
     is_style_install = (len(args) == 3 and args[0] == "install" and args[1].startswith("style-x-")
                         and matches(VERSION, args[1].removeprefix("style-x-")) and matches(DIGEST, args[2]))
@@ -422,6 +496,6 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (UpdateError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (UpdateError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"Code-Zero: {error}", file=sys.stderr)
         sys.exit(1)

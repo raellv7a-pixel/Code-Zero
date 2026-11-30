@@ -126,7 +126,7 @@ package() {
     else
         install -Dm755 "$startdir/code-zero-update" "$pkgdir/usr/bin/code-zero-update"
         install -Dm755 "$srcdir/alpm-transaction" "$pkgdir/usr/lib/code-zero/alpm-transaction"
-        install -m644 "$startdir/"{code_zero_platform,user_config}.py "$pkgdir/usr/lib/code-zero/"
+        install -m644 "$startdir/"{code_zero_platform,offline_update,update_history,user_config}.py "$pkgdir/usr/lib/code-zero/"
         install -Dm644 "$startdir/org.codezero.stylex.update.policy" \
             "$pkgdir/usr/share/polkit-1/actions/org.codezero.stylex.update.policy"
     fi
@@ -136,6 +136,8 @@ package() {
             "$pkgdir/usr/lib/ryoku/iris-hotspot-firewall" || return 1
         install -Dm644 "$firewall/org.ryoku.iris.hotspot-firewall.policy" \
             "$pkgdir/usr/share/polkit-1/actions/org.ryoku.iris.hotspot-firewall.policy" || return 1
+        install -Dm644 "$startdir/../../../docs/code-zero-platform-updates.md" \
+            "$pkgdir/usr/share/doc/code-zero/platform-updates.md" || return 1
     fi
     install -d "$pkgdir/usr/share/code-zero"
     gpg --batch --yes --dearmor --output "$pkgdir/usr/share/code-zero/release.gpg" "$startdir/release-key.asc"

@@ -2,8 +2,8 @@
 
 ## Canal e compatibilidade
 
-- O canal público ainda termina em `style-x-2.33.87-13`. A candidata `style-x-2.33.87-14` usa o manifesto v1 aceito pelo atualizador instalado: instala o atualizador novo e mantém o runtime e o supervisor da `-13`. `/latest` continua em `style-x-2.33.87-12`; instalações anteriores seguem `-12 → -13 → -14`. Não substitua arquivos ou manifestos já públicos.
-- Releases da plataforma usam `code-zero-<versão>`, manifesto v2 e pré-release pública sem mudar `/latest`. O helper v1 nunca enxerga esse namespace. Só publique o primeiro lote v2 depois da ponte instalável e homologada. A numeração do canal é independente da versão do piloto e dos pacotes do desktop.
+- Releases oficiais da plataforma usam `code-zero-<versão>`, manifesto v2 e pré-release pública sem mudar `/latest`. O helper v1 não enxerga esse namespace: instalações antigas migram por `style-x-2.33.87-12 → -13 → -14` antes do canal da plataforma. `/latest` continua em `style-x-2.33.87-12`. Não substitua arquivos ou manifestos já públicos.
+- A numeração do canal é independente da versão do piloto e dos pacotes do desktop. Pacotes locais e builds de desenvolvimento não criam tags nem escrevem o registro de releases oficiais aceitas.
 - Em uma instalação nova, primeiro instale a base compatível com as dependências da distribuição, depois a ponte assinada. O canal não é um instalador de Arch/CachyOS nem troca `hyprland`, `pacman`, chaves ou a configuração dos repositórios do sistema.
 
 ## Preparar o lote sem publicar
@@ -44,7 +44,65 @@ manuais, sem escrita automática.
 ## Falha e recuperação
 
 - Rede, pacote adulterado, versão incompatível ou plano alterado antes da transação: corrija a causa e consulte novamente. Não use `--overwrite`, `--nodeps`, nem desative assinaturas.
-- Após o início da transação, o journal root em `/var/lib/code-zero/update-v2` conserva o manifesto e os arquivos verificados. **Recuperar** repete a transação registrada sem escolher uma candidata nova: `pkexec /usr/bin/code-zero-update recover` é a alternativa à tela. O helper não apaga `db.lck` automaticamente. Se houver lock residual, confirme com o administrador que não há Pacman/ALPM ativo e verifique `pacman -Dk` e `/var/log/pacman.log` antes de agir. O helper não promete rollback do filesystem, de scripts de instalação ou de hooks. Um banco ilegível ou versão local divergente exige reparo supervisionado com artefatos assinados.
-- Uma cópia do manifesto da última transação concluída evita recuo do canal e permite aplicar suas configurações depois da instalação. Não edite o journal para avançar uma release.
+- Após o início da transação, o journal em `/var/lib/code-zero/update-v2` conserva o plano e os arquivos verificados. **Recuperar** repete o mesmo plano sem consultar a rede nem pedir novamente o arquivo. No TTY: `sudo /usr/bin/code-zero-update recover`. O helper não apaga `db.lck` automaticamente; confirme que não há Pacman/ALPM ativo e revise `pacman -Dk` e `/var/log/pacman.log`.
+- **Reverter** restaura os pacotes anteriores do ponto de retorno automático. No Prism: **Manutenção → Atualizações → Pacotes locais e recuperação**. No TTY: `code-zero-update local-status` mostra o digest; execute `sudo /usr/bin/code-zero-update rollback DIGEST`. A ferramenta independente abaixo continua disponível se o pacote restaurado não conhecer esses comandos.
+- O backup cobre pacotes, não o sistema de arquivos inteiro: configurações pessoais ficam fora da transação, e o rollback não promete desfazer efeitos externos de hooks, danos no banco do Pacman ou gravações de outros programas. Não edite o journal. O manifesto oficial aceito impede recuo do canal e preserva a revisão posterior de configurações.
 
 **Entrega pendente:** `release/repo/platform/1.0.0-1.json` reúne os quatro pacotes dos workspaces especiais. A entrega só deixa de ser pendente depois de homologar a transação e a ativação dos pacotes reais e obter autorização de publicação. O comportamento do toggle nativo do Hyprland 0.57.2 continua [pendente upstream](style-x-release-runbook.md#dp-2-prévia-do-código-e-do-pacote-exato).
+
+## Pacotes locais
+
+Em **Prism → Manutenção → Atualizações → Pacotes locais e recuperação**, use **Gerar pacote local** para escolher arquivos `.pkg.tar.zst`, escrever as notas e selecionar a saída. Use **Importar pacote** para revisar o tipo, a arquitetura, o assinante, a integridade, as notas e os pacotes a substituir. A consulta e a importação não dependem do GitHub. Só a operação de sistema pede autorização.
+
+O arquivo `.czupdate` contém um manifesto assinado, os pacotes Pacman e suas assinaturas destacadas. Em cada destino, um administrador cadastra o certificado público aprovado após conferir a impressão digital completa por outro canal. Exemplo para desenvolvimento (use outra chave e `local.gpg` para pacotes locais):
+
+```sh
+gpg --export IMPRESSAO_DIGITAL > desenvolvimento.gpg
+gpg --show-keys --fingerprint desenvolvimento.gpg
+sudo install -d -o root -g root -m 0755 /etc/code-zero/update-keys
+sudo install -o root -g root -m 0644 desenvolvimento.gpg /etc/code-zero/update-keys/development.gpg
+```
+
+Nenhuma chave local é adicionada ao Pacman ou ao chaveiro oficial. Confiar em uma chave de atualização permite instalar código de sistema assinado por ela: não confie no certificado fornecido pelo próprio pacote. O comando `code-zero-update local-pack --key IMPRESSAO_DIGITAL /caminho/hotfix.czupdate 'Notas' /caminho/pacote.pkg.tar.zst` também funciona num computador que só gera os arquivos, sem cadastrar a chave para instalações.
+
+Pacotes locais e de desenvolvimento substituem pacotes próprios já instalados na **mesma versão Pacman**. Não removem componentes nem instalam dependências externas. A assinatura identifica a build separadamente; uma atualização oficial mais nova continua sendo oferecida. Se a build exigir outra base ou dependências novas, prepare a base compatível antes. O ALPM verifica dependências, conflitos e o conjunto exato de operações.
+
+### Primeiro uso e backup de base
+
+Use `/usr/bin/code-zero-update` onde o novo atualizador estiver instalado. Para uma instalação anterior, prepare a ferramenta independente a partir do SHA homologado; instale-a uma vez, **só com autorização administrativa**:
+
+```sh
+release/repo/stage-style-x-offline-tools.sh SHA "$PWD/local/offline-tools"
+(cd local/offline-tools && sha256sum -c SHA256SUMS)
+sudo install -d -o root -g root -m 0755 /usr/local/lib/code-zero-offline
+sudo install -o root -g root -m 0755 local/offline-tools/{code-zero-update,alpm-transaction} /usr/local/lib/code-zero-offline/
+sudo install -o root -g root -m 0644 local/offline-tools/{code_zero_platform,offline_update,update_history,user_config}.py /usr/local/lib/code-zero-offline/
+```
+
+Defina `helper=/usr/local/lib/code-zero-offline/code-zero-update` nesse primeiro uso e para recuperação independente. O administrador deve confiar no SHA revisado, não só nos hashes produzidos pelo próprio diretório. Depois de instalar a build, o Prism já usa o helper empacotado.
+
+Se o atualizador não encontrar as cópias assinadas da versão instalada, traga o **lote oficial instalado** (manifesto, pacotes e assinaturas). Exporte a base sem baixar nada e registre-a no armazenamento de rollback. A instalação local não começa se não conseguir preservar a base exata.
+
+```sh
+"$helper" local-export-official /caminho/lote-assinado /caminho/base.czupdate
+sudo "$helper" local-seed /caminho/base.czupdate
+```
+
+## Fluxo de desenvolvimento
+
+1. Fixe o commit a testar. Tenha `makepkg`, `bubblewrap`, toolchain e pins/cache locais de Style X: `RYOKU_STYLE_X_INIR`, `RYOKU_STYLE_X_INIR_HUB` e `SRCDEST`. A compilação usa as receitas oficiais sem rede.
+2. Gere uma vez com `CODE_ZERO_DEVELOPMENT_KEY=IMPRESSAO_DIGITAL release/repo/build-style-x-development.sh SHA release/repo/platform/1.0.9-5.json /caminho/teste.czupdate 'Resumo das mudanças'`. Passe o plano correspondente à base alvo. O padrão compila piloto e daemon; nomes explícitos ao final limitam a compilação.
+3. No Lab, importe em **Pacotes locais** ou use `code-zero-update local-plan /caminho/teste.czupdate`. Guarde o `digest` da prévia. Valide instalação, reabertura da Shell e rollback usando esse mesmo arquivo.
+4. Só depois de autorização explícita para o destino real, leve o **mesmo arquivo** e confira o digest homologado. O Prism pede autenticação apenas para instalar. Em automação, calcule `planDigest` no destino, pois ele depende do estado instalado:
+
+   ```sh
+   arquivo=/caminho/teste.czupdate
+   plano=$("$helper" local-plan "$arquivo")
+   printf '%s\n' "$plano" | jq '{mode,build,digest,compatible,operations}'
+   test "$(jq -r .digest <<<"$plano")" = "$DIGEST_HOMOLOGADO"
+   jq -e '.mode == "development" and .compatible' <<<"$plano" >/dev/null
+   pkexec /usr/bin/code-zero-update local-install "$arquivo" "$DIGEST_HOMOLOGADO" "$(jq -r .planDigest <<<"$plano")"
+   ```
+
+   No primeiro uso, substitua `pkexec /usr/bin/code-zero-update` por `sudo "$helper"`.
+5. Reinicie a Shell. Se ela não iniciar, entre por um TTY e use `local-status` e `rollback` no helper independente. Não recrie o `.czupdate` para repetir o teste ou instalar no destino.
