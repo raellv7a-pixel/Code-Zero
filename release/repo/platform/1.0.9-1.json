@@ -1,6 +1,6 @@
 {
   "packages": [
-    {"package":"ryoku-desktop", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-7", "arch":"x86_64", "role":"owned", "mode":"optional", "description":"Base pública da Style X para instalações que ainda usam uma versão anterior."},
+    {"package":"ryoku-desktop", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-10", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-desktop", "description":"Fornece o teclado visual interativo compartilhado pelo editor de atalhos da Style X."},
     {"package":"ryoku-desktop-hyprland", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-7", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Provedor e configuração da tecla Super para o Menu de Aplicativos. Não troca o compositor."},
     {"package":"ryoku-shell", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-12", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-shell", "description":"Encaminha o atalho de voz à Style X sem abrir o indicador legado."},
     {"package":"ryoku-style-x-pilot", "version":"2.33.87-27", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/repo/style-x-pilot", "description":"Integra o VoxType à Bolha, à Ilha e ao Prism da Style X."},

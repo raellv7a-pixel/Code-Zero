@@ -35,6 +35,7 @@ if [[ ${RYOKU_STYLE_X_BRIDGE:-0} != 1 ]]; then
     depends+=('pacman' 'libalpm.so')
 fi
 if [[ ${RYOKU_STYLE_X_BRIDGE:-0} == 0 ]]; then
+    depends+=('ryoku-desktop>=1:1.1.1.r6235.g3f4f6ee.czlab-10')
     optdepends=('ufw: CachyOS hotspot firewall diagnostics' 'iptables-nft: supported UFW backend' 'nftables: inspect NetworkManager hotspot NAT' 'networkmanager: managed Wi-Fi hotspot' 'iproute2: inspect hotspot routing' 'voxtype: voice transcription and microphone feedback in Style-X')
 fi
 makedepends=('git' 'jq' 'patch' 'rsync' 'unzip' 'gcc' 'pkgconf')

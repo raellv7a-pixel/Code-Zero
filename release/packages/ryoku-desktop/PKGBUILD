@@ -9,7 +9,7 @@
 # this dir from a full checkout, so the repo root is three levels up.
 pkgname=ryoku-desktop
 pkgver=${RYOKU_PKGVER:-0.1.0}
-pkgrel=7
+pkgrel=10
 # the monorepo set carries epoch 1 so 1.0.9 upgrades the 1.1-1.11 testing builds
 epoch=1
 pkgdesc="Ryoku desktop: Quickshell configuration, helpers, and runtime (compositor-neutral base)"

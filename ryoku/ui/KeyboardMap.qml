@@ -6,9 +6,8 @@ import Ryoku.Ui.Singletons
 // A live keyboard diagram: it draws a keyboard and reflects the caller's input
 // settings -- the layout's letter legends (AZERTY, QWERTZ, Dvorak, Colemak, else
 // QWERTY), and every key a remap touches lit to bone: Caps Lock's new job, a
-// swapped Alt/Super, the Compose key, the layout-switch chord. Read only, it
-// shows what the controls did; it never edits. Ink diagram, bone for a remapped
-// key (the sheet's one emphasis mechanism, no colour spent).
+// swapped Alt/Super, the Compose key, the layout-switch chord. Read-only by
+// default; shortcut editors can enable key picking.
 Item {
     id: kmap
 
@@ -16,6 +15,7 @@ Item {
     property string layoutName: I18n.tr("English (US)")
     property string styleName: ""
     property string capsFn: ""          // caps:escape | ctrl:nocaps | caps:swapescape | caps:none | ""
+    property string heading: I18n.tr("LAYOUT")
     property bool swapAltSuper: false
     property string composeKey: ""      // compose:ralt | compose:menu | ""
     property string switchChord: ""     // grp:alt_shift_toggle | grp:win_space_toggle | ""
@@ -25,6 +25,9 @@ Item {
     // note -- just the letter/modifier rows that carry the remaps.
     property real keyMax: 46
     property bool compact: false
+    property bool interactive: false
+    property var selectedKeys: []
+    signal keyPicked(string key)
 
     // letter-row legends per layout family; only the three letter rows differ.
     readonly property var legends: ({
@@ -66,7 +69,7 @@ Item {
     }
 
     readonly property real gap: kmap.compact ? 3 : 4
-    readonly property real u: Math.min(kmap.keyMax, Math.floor((width - 14 * gap) / 15))
+    readonly property real u: Math.max(0, Math.min(kmap.keyMax, Math.floor((width - 14 * gap) / 15)))
     readonly property real keyH: kmap.u
     readonly property int rowCount: kmap.compact ? 4 : 5
     implicitHeight: (kmap.compact ? 0 : head.height + Tokens.s4) + rowCount * keyH + (rowCount - 1) * gap
@@ -74,14 +77,29 @@ Item {
     // one key: a hairline cap; a remapped key inverts to bone.
     component Key: Rectangle {
         property string cap: ""
-        property bool lit: false
+        property string token: /^[A-Z0-9]$/.test(cap) ? cap : ""
+        readonly property bool pickable: kmap.interactive && token !== ""
+        property bool lit: kmap.interactive && kmap.selectedKeys.includes(token)
         property real units: 1
         width: kmap.u * units + kmap.gap * (units - 1)
         height: kmap.keyH
         radius: Tokens.radius
-        color: lit ? Tokens.bone : "transparent"
+        color: lit ? Tokens.bone : keyHit.containsMouse ? Tokens.line
+            : kmap.interactive ? Qt.alpha(Tokens.ink, 0.08) : "transparent"
         border.width: Tokens.border
         border.color: lit ? Tokens.bone : Tokens.line
+        Accessible.role: Accessible.Button
+        Accessible.name: cap
+        Accessible.ignored: !pickable
+        Accessible.onPressAction: if (pickable) kmap.keyPicked(token)
+        MouseArea {
+            id: keyHit
+            anchors.fill: parent
+            enabled: parent.pickable
+            hoverEnabled: enabled
+            cursorShape: Qt.PointingHandCursor
+            onClicked: kmap.keyPicked(parent.token)
+        }
         Text {
             anchors.centerIn: parent
             text: parent.cap
@@ -101,7 +119,7 @@ Item {
         Column {
             spacing: 1
             Text {
-                text: I18n.tr("LAYOUT"); color: Tokens.inkMuted; font.family: Tokens.ui
+                text: kmap.heading; color: Tokens.inkMuted; font.family: Tokens.ui
                 font.pixelSize: 10; font.weight: Font.Medium; font.letterSpacing: Tokens.trackLabel
             }
             Text {
@@ -111,7 +129,7 @@ Item {
         }
         Item { width: 1; height: 1 }
         Text {
-            visible: !kmap.compact
+            visible: !kmap.compact && !kmap.interactive
             anchors.verticalCenter: parent.verticalCenter
             text: I18n.tr("\u003c\u003c  lit keys are your remaps")
             color: Tokens.inkFaint; font.family: Tokens.mono; font.pixelSize: 10; font.letterSpacing: 1.2
@@ -127,16 +145,17 @@ Item {
             visible: !kmap.compact
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: kmap.gap
-            Key { cap: "`" }
+            Key { cap: "`"; token: "grave" }
             Repeater { model: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
-                Key { required property var modelData; cap: modelData } }
-            Key { cap: I18n.tr("Bksp"); units: 2 }
+                Key { required property var modelData; cap: modelData
+                      token: cap === "-" ? "minus" : cap === "=" ? "equal" : cap } }
+            Key { cap: I18n.tr("Bksp"); token: "BackSpace"; units: 2 }
         }
         // top letter row
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: kmap.gap
-            Key { cap: "Tab"; units: 1.5 }
+            Key { cap: "Tab"; token: "Tab"; units: 1.5 }
             Repeater { model: kmap.rows[0].length
                 Key { required property int index; cap: kmap.rows[0].charAt(index) } }
         }
@@ -147,33 +166,36 @@ Item {
             Key { cap: kmap.capsLabel(); lit: kmap.capsFn !== ""; units: 1.75 }
             Repeater { model: kmap.rows[1].length
                 Key { required property int index; cap: kmap.rows[1].charAt(index) } }
-            Key { cap: "Enter"; units: 2 }
+            Key { visible: kmap.interactive && kmap.layoutCode === "br"; cap: "Ç"; token: "ccedilla" }
+            Key { cap: "Enter"; token: "Return"; units: 2 }
         }
         // bottom letter row: left Shift lights for the Alt+Shift switch chord
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: kmap.gap
-            Key { cap: "Shift"; lit: kmap.switchChord === "grp:alt_shift_toggle"; units: 2 }
+            Key { cap: "Shift"; token: "SHIFT"; lit: kmap.interactive ? kmap.selectedKeys.includes(token) : kmap.switchChord === "grp:alt_shift_toggle"; units: 2 }
             Repeater { model: kmap.rows[2].length
                 Key { required property int index; cap: kmap.rows[2].charAt(index) } }
-            Key { cap: "Shift"; units: 2 }
+            Key { cap: "Shift"; token: "SHIFT"; units: 2 }
         }
         // modifier row: swap, compose, and the switch chord all read here
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: kmap.gap
-            Key { cap: "Ctrl"; units: 1.25 }
-            Key { cap: kmap.swapAltSuper ? "Alt" : "Super"
-                  lit: kmap.swapAltSuper || kmap.switchChord === "grp:win_space_toggle"; units: 1.25 }
-            Key { cap: kmap.swapAltSuper ? "Super" : "Alt"
-                  lit: kmap.swapAltSuper || kmap.switchChord === "grp:alt_shift_toggle"; units: 1.25 }
-            Key { cap: I18n.tr("Space"); lit: kmap.switchChord === "grp:win_space_toggle"; units: 6 }
+            Key { cap: "Ctrl"; token: "CTRL"; units: 1.25 }
+            Key { cap: kmap.swapAltSuper ? "Alt" : "Super"; token: kmap.swapAltSuper ? "ALT" : "SUPER"
+                  lit: kmap.interactive ? kmap.selectedKeys.includes(token) : kmap.swapAltSuper || kmap.switchChord === "grp:win_space_toggle"; units: 1.25 }
+            Key { cap: kmap.swapAltSuper ? "Super" : "Alt"; token: kmap.swapAltSuper ? "SUPER" : "ALT"
+                  lit: kmap.interactive ? kmap.selectedKeys.includes(token) : kmap.swapAltSuper || kmap.switchChord === "grp:alt_shift_toggle"; units: 1.25 }
+            Key { cap: I18n.tr("Space"); token: "Space"
+                  lit: kmap.interactive ? kmap.selectedKeys.includes(token) : kmap.switchChord === "grp:win_space_toggle"; units: 6 }
             Key { cap: kmap.composeKey === "compose:ralt" ? I18n.tr("Compose") : (kmap.swapAltSuper ? "Super" : "Alt")
                   lit: kmap.composeKey === "compose:ralt"; units: 1.25 }
-            Key { cap: kmap.swapAltSuper ? "Alt" : "Super"; lit: kmap.swapAltSuper; units: 1.25 }
+            Key { cap: kmap.swapAltSuper ? "Alt" : "Super"; token: kmap.swapAltSuper ? "ALT" : "SUPER"
+                  lit: kmap.interactive ? kmap.selectedKeys.includes(token) : kmap.swapAltSuper; units: 1.25 }
             Key { cap: kmap.composeKey === "compose:menu" ? I18n.tr("Compose") : I18n.tr("Menu")
                   lit: kmap.composeKey === "compose:menu"; units: 1.25 }
-            Key { cap: "Ctrl"; units: 1.25 }
+            Key { cap: "Ctrl"; token: "CTRL"; units: 1.25 }
         }
     }
 }
