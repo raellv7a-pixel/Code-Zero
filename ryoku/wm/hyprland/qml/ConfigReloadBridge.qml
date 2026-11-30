@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+
 import QtQml
 import Quickshell.Hyprland
 
-Connections {
-    id: root
+QtObject {
+    id: reloadBridge
     signal reloaded()
-    target: Hyprland
-    function onRawEvent(event): void {
-        if (event.name === "configreloaded") root.reloaded();
+
+    readonly property Connections listener: Connections {
+        target: Hyprland
+        function onRawEvent(event): void {
+            if (event.name === "configreloaded") reloadBridge.reloaded();
+        }
     }
 }
