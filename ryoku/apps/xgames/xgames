@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+root=${XGAMES_ROOT:-/usr/share/xgames}
+backend=${XGAMES_BACKEND:-/usr/bin/xgamesd}
+
+# Try activation first. The config path scopes IPC to this app, not the shell.
+if quickshell -p "$root/qml" ipc call xgames show >/dev/null 2>&1; then
+    exit 0
+fi
+export XGAMES_BACKEND="$backend"
+export QT_QUICK_CONTROLS_STYLE=Basic
+export QS_NO_RELOAD_POPUP=1
+exec quickshell -n -p "$root/qml"

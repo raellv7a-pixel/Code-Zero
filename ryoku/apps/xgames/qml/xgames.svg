@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">X Games</title>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="#211c39"/>
+  <path d="M34 40l22 24-22 24m60-48L72 64l22 24" fill="none" stroke="#dbc6ff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 55l15 9-15 9z" fill="#ffd2e8" stroke="#ffd2e8" stroke-width="3" stroke-linejoin="round"/>
+</svg>

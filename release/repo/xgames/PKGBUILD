@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Local recipe: build this checkout, not an unpinned remote archive.
+pkgname=code-zero-app-x-games
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Independent Style-X launcher for Linux and Windows games'
+arch=('x86_64')
+url='https://github.com/raellv7a-pixel/Code-Zero'
+license=('GPL-3.0-or-later')
+depends=('quickshell' 'qt6-declarative>=6.8' 'qt6-svg' 'sqlite' 'ryoku-desktop>=1:1.1.1.r6235.g3f4f6ee.czlab-7' 'xdg-utils')
+makedepends=('cargo' 'pkgconf')
+optdepends=('steam: run imported Steam games through the native client'
+            'flatpak: use an installed Steam Flatpak'
+            'wine: run Windows games and configure Wine prefixes'
+            'umu-launcher: run Windows games with supported Proton builds'
+            'mangohud: optional game overlay'
+            'gamemode: optional game performance profile'
+            'gamescope: optional nested game compositor')
+# The system makepkg's GCC LTO archives are not linkable by Rust's LLD for ring.
+options=('!lto')
+
+_app="$startdir/../../../ryoku/apps/xgames"
+
+prepare() {
+    cargo fetch --locked --manifest-path "$_app/backend/Cargo.toml"
+}
+
+build() {
+    CARGO_TARGET_DIR="$srcdir/cargo-target" cargo build --frozen --release --manifest-path "$_app/backend/Cargo.toml"
+}
+
+package() {
+    install -Dm755 "$srcdir/cargo-target/release/xgamesd" "$pkgdir/usr/bin/xgamesd"
+    install -Dm755 "$_app/xgames" "$pkgdir/usr/bin/xgames"
+    install -Dm644 "$_app/dev.codezero.XGames.desktop" -t "$pkgdir/usr/share/applications/"
+    install -Dm644 "$_app/qml/xgames.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.codezero.XGames.svg"
+    install -Dm644 "$_app/qml/"{qmldir,*.qml,xgames.svg} -t "$pkgdir/usr/share/xgames/qml/"
+    install -Dm644 "$_app/README.md" -t "$pkgdir/usr/share/doc/xgames/"
+}

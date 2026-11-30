@@ -1,0 +1,19 @@
+singleton Appearance 1.0 Appearance.qml
+singleton L 1.0 L.qml
+Backend 1.0 Backend.qml
+GameArt 1.0 GameArt.qml
+GameCard 1.0 GameCard.qml
+GameDetail 1.0 GameDetail.qml
+GameEditor 1.0 GameEditor.qml
+Library 1.0 Library.qml
+Management 1.0 Management.qml
+Overview 1.0 Overview.qml
+Sidebar 1.0 Sidebar.qml
+UiButton 1.0 UiButton.qml
+UiCheck 1.0 UiCheck.qml
+UiChoice 1.0 UiChoice.qml
+UiDialog 1.0 UiDialog.qml
+UiField 1.0 UiField.qml
+UiMenu 1.0 UiMenu.qml
+UiSurface 1.0 UiSurface.qml
+UiText 1.0 UiText.qml

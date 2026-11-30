@@ -48,7 +48,14 @@ Item {
                 preset: s.presetName, design: IrisDesign.current, look: s.look, scheme: s.scheme,
                 fontUi: s.fontMain, fontDisplay: s.fontTitle, fontMono: s.fontMono,
                 radiusControl: s.radiusRow, radiusPanel: s.radiusPanel,
+                radiusTile: s.radiusTile, radiusChip: s.radiusChip,
                 spacing: s.density, scale: s.typeScale, motionMs: s.revealDuration
+            },
+            // Optional v1 extension: painting hints for an app's own surfaces. No
+            // wallpaper path, compositor protocol or private preference tree.
+            material: {
+                glass: s.glassy, tint: s.glassTint, blur: s.glassBlurAmount,
+                edge: s.edgeStyle, plate: s.controlPlate
             },
             reduceMotion: !s.motionEnabled
         })

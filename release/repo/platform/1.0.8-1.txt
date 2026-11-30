@@ -1,0 +1,6 @@
+X Games 0.1.0: primeira prévia pública
+
+• Em Prism → Atualizações, clique em Verificar atualizações, marque X Games em Aplicativos nativos e instale os pacotes selecionados. O aplicativo começa desmarcado e não é instalado automaticamente. Depois, abra X Games pelo Menu de Aplicativos.
+• Importe jogos instalados da Steam ou cadastre executáveis locais. Organize o acervo em grade, lista, favoritos e coleções. O X Games também oferece gerenciamento de runners e prefixos para jogos Windows.
+• A Style-X 2.33.87-26 publica os materiais usados pelo X Games sem mudar o formato básico de aparência. Reinicie a shell se o Prism solicitar. Fechar o launcher não encerra os jogos que o serviço ainda acompanha.
+• Steam, Wine e UMU são opcionais e não são instalados pelo X Games. A execução depende do cliente, do runner e do jogo; títulos específicos, DRM e anti-cheat podem não funcionar.

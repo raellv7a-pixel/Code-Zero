@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=X Games
+GenericName=Game Library
+GenericName[pt_BR]=Biblioteca de jogos
+Comment=Organize and launch your Linux and Windows games
+Comment[pt_BR]=Organize e inicie seus jogos de Linux e Windows
+Exec=xgames
+Icon=dev.codezero.XGames
+Terminal=false
+StartupWMClass=dev.codezero.XGames
+Categories=Game;
+Keywords=games;steam;wine;proton;
+Keywords[pt_BR]=jogos;steam;wine;proton;
