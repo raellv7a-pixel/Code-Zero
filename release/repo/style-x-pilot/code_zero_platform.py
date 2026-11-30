@@ -342,7 +342,8 @@ def matches_archive(legacy, package, ref, snapshot):
     for line in tar_member(legacy, package, ".PKGINFO").decode().splitlines():
         if " = " in line and not line.startswith("#"):
             key, value = line.split(" = ", 1)
-            pkginfo.setdefault(key, []).append(value)
+            if value:
+                pkginfo.setdefault(key, []).append(value)
     for desc, key in (("NAME", "pkgname"), ("VERSION", "pkgver"), ("BASE", "pkgbase"), ("ARCH", "arch"),
                       ("BUILDDATE", "builddate"), ("PACKAGER", "packager"), ("DESC", "pkgdesc"), ("URL", "url"),
                       ("DEPENDS", "depend"), ("OPTDEPENDS", "optdepend"), ("PROVIDES", "provides"),

@@ -112,7 +112,7 @@ def package_snapshot(db, name, version):
         except FileNotFoundError:
             checksums.append("-")
     metadata = {key: values.splitlines() for field in desc.decode().split("\n\n")
-                if field and (parts := field.split("\n", 1)) and len(parts) == 2
+                if field and (parts := field.lstrip("\n").split("\n", 1)) and len(parts) == 2
                 for key, values in [parts]}
     return {"version": version, "identity": ":".join(checksums), "mtree": checksums[2],
             "script": checksums[3], "reason": metadata.get("%REASON%", ["0"])[0], "metadata": metadata}

@@ -60,7 +60,8 @@ for package in "$@"; do
         '[.packages[] | select(.package == $name and (.arch == $arch or .arch == "any"))] | select(length == 1) | .[0].version' "$baseline")
     stem=${version#*:}
     export RYOKU_PKGVER=${stem%-*}
-    bwrap --unshare-net --bind / / --dev-bind /dev /dev --proc /proc --die-with-parent \
+    # Fakeroot emulates package ownership; real chown is invalid in the user namespace.
+    FAKEROOTDONTTRYCHOWN=1 bwrap --unshare-net --bind / / --dev-bind /dev /dev --proc /proc --die-with-parent \
         --chdir "$checkout/$recipe" makepkg --holdver --nosign --nodeps >&2
     from="$scratch/packages/$package-$version-$arch.pkg.tar.zst"
     to="$scratch/packages/$package-$stem-$arch.pkg.tar.zst"

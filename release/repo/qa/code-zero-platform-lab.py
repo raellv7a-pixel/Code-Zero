@@ -125,7 +125,7 @@ class PlatformLab(unittest.TestCase):
             tree = Path(staging)
             (tree / ".PKGINFO").write_text("\n".join((
                 f"pkgname = {name}", f"pkgbase = {name}", f"pkgver = {version}",
-                "pkgdesc = Code-Zero Platform Lab fixture", f"arch = {arch}", "size = 0",
+                "pkgdesc = Code-Zero Platform Lab fixture", "url = ", f"arch = {arch}", "size = 0",
                 "packager = Code-Zero Platform Lab", "builddate = 1700000000", *metadata, "",
             )))
             marker = tree / payload(name)
