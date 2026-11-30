@@ -2854,7 +2854,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "app-menu", "voice-bubble", "voice-island", "voxtype"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "window-privacy", "app-menu", "voice-bubble", "voice-island", "voxtype"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

@@ -32,10 +32,48 @@ type privacyRule struct {
 }
 
 type privacyWindow struct {
-	ID           string `json:"id"`
-	AppID        string `json:"appId"`
-	InitialTitle string `json:"initialTitle"`
-	Title        string `json:"title"`
+	ID           string        `json:"id"`
+	AppID        string        `json:"appId"`
+	InitialTitle string        `json:"initialTitle"`
+	Title        string        `json:"title"`
+	Effective    privacyEffect `json:"effective"`
+	class        string
+}
+
+type privacyEffect string
+
+const (
+	privacyUnknown  privacyEffect = "unknown"
+	privacyExcluded privacyEffect = "excluded"
+	privacyIncluded privacyEffect = "notExcluded"
+)
+
+type privacyObserved struct {
+	Excluded    int `json:"excluded"`
+	NotExcluded int `json:"notExcluded"`
+	Unknown     int `json:"unknown"`
+}
+
+type privacyRuleState struct {
+	ID           string           `json:"id"`
+	AppID        string           `json:"appId,omitempty"`
+	InitialTitle string           `json:"initialTitle,omitempty"`
+	DesktopID    string           `json:"desktopId,omitempty"`
+	Source       string           `json:"source"`
+	Target       string           `json:"target"`
+	Name         string           `json:"name,omitempty"`
+	Location     string           `json:"location,omitempty"`
+	Policy       string           `json:"policy"`
+	Observed     *privacyObserved `json:"observed,omitempty"`
+}
+
+type privacyState struct {
+	Rules             []privacyRuleState `json:"rules"`
+	Windows           []privacyWindow    `json:"windows"`
+	CanEdit           bool               `json:"canEdit"`
+	ManagedReadable   bool               `json:"managedReadable"`
+	DiscoveryReadable bool               `json:"discoveryReadable"`
+	WindowsAvailable  bool               `json:"windowsAvailable"`
 }
 
 type privacyConfig struct {
@@ -64,12 +102,10 @@ func privacyVersionSupported(version string) bool {
 	return n[0] != 0 || n[1] > 57 || n[1] == 57 && n[2] >= 2
 }
 
+// Read-only discovery and observations are available without Ryoku's module.
+// Editing still requires its live revision, independently of the capability.
 func windowPrivacySupported(version string) bool {
-	if !privacyVersionSupported(version) {
-		return false
-	}
-	revision, err := loadedPrivacyRevision()
-	return err == nil && strings.HasPrefix(revision, privacyRevisionPrefix)
+	return privacyVersionSupported(version)
 }
 
 // Do not require the module here: a session with an overriding config that
@@ -163,53 +199,195 @@ func readPrivacyWindows() ([]privacyWindow, error) {
 		AppID        string `json:"initialClass"`
 		InitialTitle string `json:"initialTitle"`
 		Title        string `json:"title"`
+		Class        string `json:"class"`
+		Mapped       bool   `json:"mapped"`
 	}
 	if err := json.Unmarshal(out, &clients); err != nil {
 		return nil, err
 	}
 	windows := make([]privacyWindow, 0, len(clients))
 	for _, c := range clients {
-		if c.ID != "" && c.AppID != "" && privacyText(c.AppID, 512) && privacyText(c.InitialTitle, 4096) {
-			windows = append(windows, privacyWindow{ID: c.ID, AppID: c.AppID, InitialTitle: c.InitialTitle, Title: c.Title})
+		if c.Mapped && privacyWindowID.MatchString(c.ID) && privacyText(c.AppID, 512) && privacyText(c.InitialTitle, 4096) {
+			windows = append(windows, privacyWindow{
+				ID: c.ID, AppID: c.AppID, InitialTitle: c.InitialTitle, Title: c.Title,
+				class: c.Class, Effective: privacyUnknown,
+			})
 		}
 	}
 	return windows, nil
 }
 
+var privacyWindowID = regexp.MustCompile(`\A[0-9a-fA-F]{1,32}\z`)
+
+func readPrivacyEffects(windows []privacyWindow) {
+	// The stable compositor-issued hexadecimal selector prevents address reuse
+	// and cannot inject another command into the read-only batch.
+	for start := 0; start < len(windows); start += 64 {
+		batch := windows[start:min(start+64, len(windows))]
+		var request strings.Builder
+		for i, window := range batch {
+			if i > 0 {
+				request.WriteByte(';')
+			}
+			request.WriteString("j/getprop stableid:")
+			request.WriteString(window.ID)
+			request.WriteString(" no_screen_share")
+		}
+		out, err := ctl("--batch", request.String())
+		if err == nil {
+			decodePrivacyEffects(batch, out)
+		}
+	}
+}
+
+func decodePrivacyEffects(windows []privacyWindow, out []byte) {
+	// Socket1 separates responses with three newlines. An individual window
+	// can close between inventory and getprop; its result remains unknown.
+	replies := bytes.Split(bytes.TrimSpace(out), []byte("\n\n\n"))
+	if len(replies) != len(windows) {
+		return
+	}
+	for i, reply := range replies {
+		var prop struct {
+			Excluded *bool `json:"no_screen_share"`
+		}
+		if json.Unmarshal(reply, &prop) == nil && prop.Excluded != nil {
+			windows[i].Effective = privacyIncluded
+			if *prop.Excluded {
+				windows[i].Effective = privacyExcluded
+			}
+		}
+	}
+}
+
+func (rule privacyRule) matches(window privacyWindow) bool {
+	return rule.AppID == window.AppID && (!rule.Window || rule.InitialTitle == window.InitialTitle)
+}
+
+func (rule externalPrivacyRule) matchesWindow(window privacyWindow) bool {
+	for key, expr := range rule.matches {
+		var value string
+		switch key {
+		case "initial_class":
+			value = window.AppID
+		case "class":
+			value = window.class
+		case "initial_title":
+			value = window.InitialTitle
+		case "title":
+			value = window.Title
+		}
+		if !expr.MatchString(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func observePrivacyWindows(windows []privacyWindow, match func(privacyWindow) bool) *privacyObserved {
+	var observed privacyObserved
+	for _, window := range windows {
+		if !match(window) {
+			continue
+		}
+		switch window.Effective {
+		case privacyExcluded:
+			observed.Excluded++
+		case privacyIncluded:
+			observed.NotExcluded++
+		default:
+			observed.Unknown++
+		}
+	}
+	return &observed
+}
+
+func collectPrivacyState(cfg privacyConfig, managedReadable bool, discovered privacyDiscovery) privacyState {
+	windows, err := readPrivacyWindows()
+	state := privacyState{
+		Rules:             make([]privacyRuleState, 0, len(cfg.rules)+len(discovered.rules)),
+		Windows:           windows,
+		CanEdit:           managedReadable && discovered.managed,
+		ManagedReadable:   managedReadable,
+		DiscoveryReadable: discovered.readable,
+		WindowsAvailable:  err == nil,
+	}
+	if state.Windows == nil {
+		state.Windows = []privacyWindow{}
+	}
+	readPrivacyEffects(state.Windows)
+	for _, rule := range cfg.rules {
+		row := privacyRuleState{
+			ID: rule.ID, AppID: rule.AppID, InitialTitle: rule.InitialTitle, DesktopID: rule.DesktopID,
+			Source: "managed", Target: "app", Policy: "exclude",
+		}
+		if rule.Window {
+			row.Target = "window"
+		}
+		if !rule.Enabled {
+			row.Policy = "disabled"
+		}
+		if state.WindowsAvailable {
+			row.Observed = observePrivacyWindows(state.Windows, rule.matches)
+		}
+		state.Rules = append(state.Rules, row)
+	}
+	for _, rule := range discovered.rules {
+		if rule.file == "" { // Same-name updates with no literal capture effect.
+			continue
+		}
+		location := rule.location()
+		row := privacyRuleState{
+			ID: location, AppID: rule.appID, InitialTitle: rule.initialTitle,
+			Source: "external", Target: rule.target, Name: rule.name, Location: location, Policy: rule.policy,
+		}
+		if state.WindowsAvailable && rule.matches != nil {
+			row.Observed = observePrivacyWindows(state.Windows, rule.matchesWindow)
+		}
+		state.Rules = append(state.Rules, row)
+	}
+	return state
+}
+
+func externalPrivacyCovers(rules []externalPrivacyRule, target privacyRule) bool {
+	return slices.ContainsFunc(rules, func(rule externalPrivacyRule) bool {
+		return rule.policy == "exclude" && rule.appID == target.AppID &&
+			(rule.target == "app" || rule.target == "window" && target.Window && rule.initialTitle == target.InitialTitle)
+	})
+}
+
+func managedAppPrivacyCovers(rules []privacyRule, target privacyRule) bool {
+	return target.Window && slices.ContainsFunc(rules, func(rule privacyRule) bool {
+		return rule.Enabled && !rule.Window && rule.AppID == target.AppID
+	})
+}
+
 func runWindowPrivacy(args []string) error {
 	if !windowPrivacySupported(probeVersion()) {
-		return errors.New("window privacy requires the active Hyprland 0.57.2+ Lua integration")
+		return errors.New("window privacy requires the active Hyprland 0.57.2+ capture property")
 	}
 	if len(args) == 0 {
 		return errors.New("window.privacy needs list, windows, add-app, add-window, enable, disable, or remove")
 	}
-	switch args[0] {
-	case "list":
+	path := filepath.Join(ryokuConfigDir(), privacyFile)
+	source, home := activePrivacyConfig()
+	discovered := discoverExternalPrivacy(source, home)
+	if args[0] == "list" || args[0] == "windows" {
 		if len(args) != 1 {
-			return errors.New("window.privacy list takes no arguments")
+			return fmt.Errorf("window.privacy %s takes no arguments", args[0])
 		}
-		cfg, err := readWindowPrivacy(filepath.Join(ryokuConfigDir(), privacyFile))
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(cfg.rules)
-	case "windows":
-		if len(args) != 1 {
-			return errors.New("window.privacy windows takes no arguments")
-		}
-		windows, err := readPrivacyWindows()
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(windows)
+		cfg, err := readWindowPrivacy(path)
+		return json.NewEncoder(stdout).Encode(collectPrivacyState(cfg, err == nil, discovered))
 	}
 
 	// Only held for the provider's read/modify/publish transaction, including
 	// the reload acknowledgement, so concurrent panels cannot lose changes.
+	if !discovered.managed {
+		return errors.New("the active configuration does not declare the Ryoku window privacy module")
+	}
 	if err := os.MkdirAll(ryokuConfigDir(), 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(ryokuConfigDir(), privacyFile)
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -222,7 +400,11 @@ func runWindowPrivacy(args []string) error {
 	if err != nil {
 		return err
 	}
-	rules, err := changePrivacyRules(previous.rules, args)
+	loaded, err := loadedPrivacyRevision()
+	if err != nil || loaded != previous.revision {
+		return errors.New("the compositor did not load the current managed window privacy configuration")
+	}
+	rules, err := changePrivacyRules(previous.rules, args, discovered.rules)
 	if err != nil {
 		return err
 	}
@@ -244,10 +426,10 @@ func runWindowPrivacy(args []string) error {
 			return errors.Join(err, reloadWindowPrivacy(previous.revision))
 		}
 	}
-	return json.NewEncoder(stdout).Encode(rules)
+	return json.NewEncoder(stdout).Encode(collectPrivacyState(privacyConfig{rules: rules}, true, discovered))
 }
 
-func changePrivacyRules(rules []privacyRule, args []string) ([]privacyRule, error) {
+func changePrivacyRules(rules []privacyRule, args []string, external []externalPrivacyRule) ([]privacyRule, error) {
 	var add privacyRule
 	switch args[0] {
 	case "add-app":
@@ -267,6 +449,9 @@ func changePrivacyRules(rules []privacyRule, args []string) ([]privacyRule, erro
 		if idx < 0 {
 			return nil, errors.New("the selected window is no longer available; refresh the window list")
 		}
+		if windows[idx].AppID == "" {
+			return nil, errors.New("the selected window has no application identity")
+		}
 		add = newPrivacyRule(windows[idx].AppID, windows[idx].InitialTitle, "")
 	case "enable", "disable", "remove":
 		if len(args) != 2 {
@@ -279,6 +464,14 @@ func changePrivacyRules(rules []privacyRule, args []string) ([]privacyRule, erro
 		if args[0] == "remove" {
 			return slices.Delete(rules, idx, idx+1), nil
 		}
+		if args[0] == "enable" && !rules[idx].Enabled {
+			if externalPrivacyCovers(external, rules[idx]) {
+				return nil, errors.New("the same exclusion is already declared in external configuration")
+			}
+			if managedAppPrivacyCovers(rules, rules[idx]) {
+				return nil, errors.New("an enabled managed app rule already covers that window identity")
+			}
+		}
 		rules[idx].Enabled = args[0] == "enable"
 		return rules, nil
 	default:
@@ -286,6 +479,12 @@ func changePrivacyRules(rules []privacyRule, args []string) ([]privacyRule, erro
 	}
 	if slices.ContainsFunc(rules, func(r privacyRule) bool { return r.ID == add.ID }) {
 		return nil, errors.New("a rule already matches that exact identity")
+	}
+	if externalPrivacyCovers(external, add) {
+		return nil, errors.New("the same exclusion is already declared in external configuration")
+	}
+	if managedAppPrivacyCovers(rules, add) {
+		return nil, errors.New("an enabled managed app rule already covers that window identity")
 	}
 	return append(rules, add), nil
 }

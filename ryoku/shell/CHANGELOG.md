@@ -1,6 +1,10 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Prism recognizes Hyprland rules written outside Code-Zero.** Window
+  protection distinguishes config declarations from the effective status of
+  open windows. Quick Apps lists external special-workspace routes separately
+  without taking over their shortcuts or rewriting the original rules.
 - **Prism adds Privacy settings.** Protect selected windows from compatible
   Hyprland captures and choose separately which alerts Style-X's Streamer
   Mode hides. Quick Controls can turn the mode on manually; supported portal

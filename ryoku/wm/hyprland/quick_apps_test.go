@@ -14,6 +14,32 @@ func quickTestApp() quickApp {
 		WindowClass: `org.example[app]`, WindowTitle: `Document (draft) + \home`, Enabled: true}
 }
 
+func TestQuickAppsDiscoversExternalSpecialWorkspaces(t *testing.T) {
+	dir := t.TempDir()
+	entry, rules := filepath.Join(dir, "hyprland.lua"), filepath.Join(dir, "rules.lua")
+	if err := os.WriteFile(entry, []byte(`optional("rules")`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rules, []byte(`hl.window_rule({match = {class = "^org[.]Lab$"}, workspace = "special:lab silent"})
+hl.window_rule({match = {initial_class = "Firefox.*"}, workspace = "special:web"})
+hl.window_rule({match = {class = "Disabled"}, enabled = false, workspace = "special:ignored"})
+hl.window_rule({match = {class = "Numbered"}, workspace = "2"})
+hl.window_rule({match = {class = "^$", title = "Internal overlay"}, workspace = "special:internal"})
+hl.window_rule({match = {title = "Different app"}, workspace = "special:ignored"})
+hl.window_rule({match = {class = "Computed"}, workspace = "special:" .. suffix})
+if false then hl.window_rule({match = {class = "Unreachable"}, workspace = "special:ignored"}) end
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []externalQuickWorkspace{
+		{App: "org.Lab", Workspace: "special:lab", Location: "rules.lua:1"},
+		{App: "Firefox.*", Workspace: "special:web", Location: "rules.lua:2"},
+	}
+	if got := discoverQuickWorkspaces(entry, dir); !slices.Equal(got, want) {
+		t.Fatalf("special workspace routes = %#v, want %#v", got, want)
+	}
+}
+
 func TestQuickAppsAuthoritativeValidation(t *testing.T) {
 	for _, raw := range []string{`null`, `{}`, `[null]`, `[{"command":"touch /tmp/not-an-app"}]`, `[{"width":1.5}]`, `[{"height":null}]`} {
 		if _, err := decodeQuickApps([]byte(raw)); err == nil {

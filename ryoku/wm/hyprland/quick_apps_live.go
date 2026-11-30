@@ -24,8 +24,9 @@ type quickClient struct {
 }
 
 type quickInspectResult struct {
-	Conflict *quickConflict `json:"conflict"`
-	Windows  []quickWindow  `json:"windows"`
+	Conflict       *quickConflict           `json:"conflict"`
+	Windows        []quickWindow            `json:"windows"`
+	ExternalRoutes []externalQuickWorkspace `json:"externalRoutes,omitempty"`
 }
 
 type quickSavePlan struct {
@@ -111,6 +112,10 @@ func inspectQuickApps(id, chord string) (quickInspectResult, error) {
 	clients, err := quickQuery[[]quickClient]("clients")
 	if err != nil {
 		return result, err
+	}
+	if id == "" && chord == "" {
+		source, home := activePrivacyConfig()
+		result.ExternalRoutes = discoverQuickWorkspaces(source, home)
 	}
 	for _, c := range clients {
 		if c.InitialClass != "" {

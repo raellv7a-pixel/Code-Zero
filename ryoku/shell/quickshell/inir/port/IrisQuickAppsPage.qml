@@ -15,6 +15,7 @@ Column {
     property var spec: null
     readonly property var document: IrisDesktopSettings.store
     readonly property var records: root.document.value(IrisQuickAppsSettings.storeKey) ?? []
+    property var externalRoutes: []
     readonly property bool editable: root.document.editable && !(root.spec?.locked?.() ?? false)
     property var draft: null
     property bool choosingApp: false
@@ -205,6 +206,22 @@ Column {
     }
 
     Process {
+        id: routeReader
+        command: ["ryoku-hub", "desktop", "quick-apps", "inspect", "", ""]
+        stdout: StdioCollector { id: routeOutput }
+        onExited: code => {
+            if (code !== 0) return;
+            try {
+                root.externalRoutes = JSON.parse(routeOutput.text).externalRoutes ?? [];
+            } catch (_) {
+                root.externalRoutes = [];
+            }
+        }
+    }
+    Component.onCompleted: routeReader.running = true
+    onVisibleChanged: if (visible) routeReader.running = true
+
+    Process {
         id: inspector
         stdout: StdioCollector { id: inspectOut }
         stderr: StdioCollector { id: inspectErr }
@@ -220,7 +237,7 @@ Column {
     }
 
     PrismText {
-        visible: !root.records.length && !root.editing
+        visible: !root.records.length && !root.externalRoutes.length && !root.editing
         width: root.width
         wrapMode: Text.Wrap
         text: Translation.tr("No Quick Apps yet. Add an installed app to summon or hide it with a shortcut.")
@@ -301,6 +318,43 @@ Column {
                 us: PrismTheme.dp(22) / 50
                 motionEnabled: false
                 opacity: record.modelData.enabled ? 1 : 0.6
+            }
+        }
+    }
+
+    PrismText {
+        visible: !root.editing && root.externalRoutes.length > 0
+        width: root.width
+        wrapMode: Text.Wrap
+        font.weight: Font.DemiBold
+        text: Translation.tr("External special-workspace rules")
+    }
+    PrismText {
+        visible: !root.editing && root.externalRoutes.length > 0
+        width: root.width
+        wrapMode: Text.Wrap
+        color: PrismTheme.ink2
+        text: Translation.tr("These routes come from the Hyprland configuration and are read-only here.")
+    }
+    Repeater {
+        model: root.editing ? [] : root.externalRoutes
+        delegate: Column {
+            id: external
+            required property var modelData
+            width: root.width
+            PrismText {
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                font.weight: Font.DemiBold
+                text: external.modelData.app
+            }
+            PrismText {
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                color: PrismTheme.ink2
+                text: external.modelData.workspace + " · " + external.modelData.location
             }
         }
     }
