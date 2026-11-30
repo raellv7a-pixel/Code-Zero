@@ -1,0 +1,16 @@
+{
+  "packages": [
+    {"package":"ryoku-desktop", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-10", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Base compartilhada da Style X que inclui o teclado visual interativo."},
+    {"package":"ryoku-desktop-hyprland", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-9", "arch":"x86_64", "role":"owned", "mode":"required", "description":"Reconhece regras externas de proteção de janelas e workspaces especiais sem trocar o compositor."},
+    {"package":"ryoku-shell", "version":"1:1.1.1.r6235.g3f4f6ee.czlab-13", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/packages/ryoku-shell", "description":"Agente Polkit integrado à Ilha da Style X, com novas tentativas de autenticação no mesmo campo."},
+    {"package":"ryoku-style-x-pilot", "version":"2.33.87-30", "arch":"x86_64", "role":"owned", "mode":"required", "recipe":"release/repo/style-x-pilot", "description":"Solicita autorização administrativa na Ilha, com foco automático, máscara em estrelas e som de notificação."},
+    {"package":"code-zero-app-x-games", "version":"0.1.0-1", "arch":"x86_64", "role":"owned", "mode":"optional", "description":"Launcher da Code-Zero: importe jogos da Steam, adicione jogos locais e organize sua biblioteca, favoritos e coleções."},
+    {"package":"dnsmasq", "version":"2.93-1", "arch":"x86_64", "role":"dependency", "mode":"required", "description":"DHCP e DNS para compartilhamento IPv4 pelo NetworkManager. O atualizador conserva a versão da distribuição se já instalada."}
+  ],
+  "remove": [],
+  "configuration": [
+    {"id":"special-workspace-script", "kind":"materialize", "required":true, "title":"Aplicar o script de workspaces especiais", "description":"Atualiza a cópia instalada na configuração de usuário que os atalhos chamam. Use a materialização existente após revisar conflitos. A alteração não reinicia o Hyprland nem muda o mapa pessoal de atalhos.", "paths":["hypr/scripts/ryoku-workspace"]},
+    {"id":"window-privacy-module", "kind":"materialize", "required":false, "title":"Disponibilizar a proteção de janelas no Hyprland", "description":"Revise a configuração antes de materializar. Se você mantém uma entrada própria em hyprland.lua, preserve-a e carregue o módulo conforme as notas. O Modo Streamer funciona independentemente.", "paths":["hypr/modules/window_privacy.lua"]},
+    {"id":"app-menu-super-bind", "kind":"materialize", "required":false, "title":"Ativar a abertura do menu com a tecla Super", "description":"Atualiza o módulo gerenciado de atalhos da Style X. Revise divergências antes de aplicar, preserve suas regras pessoais e recarregue a sessão conforme necessário. O botão da Dock funciona mesmo se você preferir conservar seus atalhos.", "paths":["hypr/modules/binds.lua"]}
+  ]
+}

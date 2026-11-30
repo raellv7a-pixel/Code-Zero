@@ -43,9 +43,11 @@ PillSurface {
     }
 
     function trySubmit() {
-        if (Polkit.busy)
+        if (!Polkit.canAnswer)
             return;
-        Polkit.submit(field.text);
+        const answer = field.text;
+        field.clear();
+        Polkit.submit(answer);
     }
 
     onOpenChanged: if (open) reset()
@@ -166,7 +168,7 @@ PillSurface {
                 placeholderTextColor: Theme.onSurfaceVariant
                 selectByMouse: true
                 selectionColor: Theme.primary
-                enabled: !Polkit.busy
+                readOnly: !Polkit.canAnswer
                 onAccepted: root.trySubmit()
             }
         }
@@ -193,7 +195,7 @@ PillSurface {
                 height: 34 * root.s
                 radius: Theme.radiusWidget
                 color: okArea.containsMouse ? Theme.vermLit : Theme.primary
-                opacity: Polkit.busy ? 0.6 : 1
+                opacity: Polkit.canAnswer ? 1 : 0.6
                 Behavior on color { ColorAnimation { duration: Motion.fast } }
 
                 Text {
@@ -210,7 +212,7 @@ PillSurface {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    enabled: !Polkit.busy
+                    enabled: Polkit.canAnswer
                     onClicked: root.trySubmit()
                 }
             }

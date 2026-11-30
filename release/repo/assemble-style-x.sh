@@ -186,6 +186,7 @@ install -m 644 -- "$native_wall/Singletons/"{Motion.qml,qmldir,OverviewBackdropC
 install -d -- "$payload/ryokuPort/nativeWallpaper/skwd"
 install -m 644 -- "$native_wall/skwd/"* "$payload/ryokuPort/nativeWallpaper/skwd/"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/Polkit.qml" "$payload/ryokuPort/RyokuPolkit.qml"
+install -m 644 -- "$port/IrisPolkitIsland.qml" "$payload/ryokuPort/"
 install -m 755 -- "$root/ryoku/wm/hyprland/style-x-launch.py" "$payload/launch"
 install -m 644 -- "$root/ryoku/shell/quickshell/shell/services/SessionActions.qml" "$payload/ryokuPort/RyokuSessionActions.qml"
 printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
@@ -193,6 +194,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton RyokuClipboard 1.0 RyokuClipboard.qml' \
   'singleton RyokuRecorder 1.0 RyokuRecorder.qml' \
   'singleton RyokuPolkit 1.0 RyokuPolkit.qml' \
+  'IrisPolkitIsland 1.0 IrisPolkitIsland.qml' \
   'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
   'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
@@ -784,6 +786,7 @@ patch("ShellIrisPanelsImpl.qml", [
     ("    IrisAppsSync {}", """    IrisAppsSync {}
     IrisAppAppearance { active: Config.ready && IrisGate.official }"""),
     ("import Quickshell\n", "import Quickshell\nimport Ryoku.Ui.Singletons as RyokuUi\n"),
+    ("import qs.modules.iris.polkit\n", ""),
     ('''        extraCondition: !(GlobalStates.barOpen
             && (Config.options?.enabledPanels ?? []).includes("irisBar"))
         source: Plugins.baseUrl("modules/shared/recordingOsd/RecordingOsd.qml")''',
@@ -805,55 +808,8 @@ patch("ShellIrisPanelsImpl.qml", [
         identifier: "irisPolkit"
         extraCondition: Config.options?.iris?.modules?.polkit ?? true
         component: IrisPolkit {}
-    }''', '''    IrisPolkit {}'''),
+    }''', '''    IrisPolkitIsland {}'''),
 ], port_import=True)
-patch("polkit/FullscreenPolkitWindow.qml", [
-    ("target: PolkitService", "target: RyokuPolkit"),
-    ("if (PolkitService.active)", "if (RyokuPolkit.active)"),
-    ("active: PolkitService.active", "active: RyokuPolkit.active"),
-    ("WlrKeyboardFocus.OnDemand", "WlrKeyboardFocus.Exclusive"),
-])
-patch("polkit/IrisPolkitContent.qml", [
-    ("property var service: PolkitService", "property var service: RyokuPolkit"),
-    ("!(root.service.flow?.responseVisible ?? false)", "!(root.service.echo ?? root.service.flow?.responseVisible ?? false)"),
-    ("    function submit(): void {", '''    readonly property bool canAnswer: root.service === RyokuPolkit
-        ? (RyokuPolkit.active && !RyokuPolkit.busy && RyokuPolkit.prompt.length > 0)
-        : root.service.interactionAvailable
-
-    function submit(): void {'''),
-    ("if (!root.service.interactionAvailable)\n            return", "if (!root.canAnswer)\n            return"),
-    ("        root.service.submit(input.text)", '''        const answer = input.text;
-        input.text = "";
-        root.service.submit(answer);'''),
-    ('''target: root.service === PolkitService ? PolkitService : null
-        function onInteractionAvailableChanged(): void {
-            if (!root.service.interactionAvailable)
-                return
-            input.text = ""
-            input.forceActiveFocus()
-        }''', '''target: root.service === RyokuPolkit ? RyokuPolkit : null
-        function onRefreshed(): void {
-            input.text = "";
-            if (root.canAnswer) input.forceActiveFocus();
-        }'''),
-    ('''text: root.service.batteryChargeLimitRequest ? "battery_charging_full" : "lock"''',
-     '''text: root.service === RyokuPolkit || !root.service.batteryChargeLimitRequest ? "lock" : "battery_charging_full"'''),
-    ('''text: root.service.actionLabel !== Translation.tr("Authentication")
-                    ? root.service.actionLabel : Translation.tr("Authentication required")''',
-     '''text: root.service === RyokuPolkit || root.service.actionLabel === Translation.tr("Authentication")
-                    ? Translation.tr("Authentication required") : root.service.actionLabel'''),
-    ("text: root.service.cleanMessage", '''textFormat: Text.PlainText
-                text: root.service === RyokuPolkit
-                    ? [RyokuPolkit.message, RyokuPolkit.info, RyokuPolkit.error].filter(Boolean).join("\\n")
-                    : root.service.cleanMessage'''),
-    ("                enabled: root.service.interactionAvailable\n                echoMode:", "                enabled: root.canAnswer\n                echoMode:"),
-    ("placeholderText: root.service.cleanPrompt", "placeholderText: root.service === RyokuPolkit ? RyokuPolkit.prompt : root.service.cleanPrompt"),
-    ("                    enabled: root.service.interactionAvailable", "                    enabled: root.canAnswer"),
-    ("    Component.onCompleted: root.shown = 1", '''    Component.onCompleted: {
-        root.shown = 1;
-        if (root.canAnswer) input.forceActiveFocus();
-    }'''),
-])
 patch("services/Idle.qml", [
     ("if (!inhibit) _startSwayidleDelayed.start()", 'if (!inhibit && Quickshell.env("RYOKU_SHIMA_MANAGED") !== "1") _startSwayidleDelayed.start()'),
 ], root=payload, port_import=False)

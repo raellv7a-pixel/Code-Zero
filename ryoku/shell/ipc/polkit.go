@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,12 +136,17 @@ type polkitSubject struct {
 
 // polkitFrame is the QML view of the current prompt.
 type polkitFrame struct {
-	Active  bool   `json:"active"`
-	Message string `json:"message"`
-	Info    string `json:"info"`
-	Error   string `json:"error"`
-	Prompt  string `json:"prompt"`
-	Echo    bool   `json:"echo"`
+	Active    bool   `json:"active"`
+	RequestID uint64 `json:"requestId"`
+	PromptID  uint64 `json:"promptId"`
+	Awaiting  bool   `json:"awaiting"`
+	ActionID  string `json:"actionId"`
+	Program   string `json:"program"`
+	Message   string `json:"message"`
+	Info      string `json:"info"`
+	Error     string `json:"error"`
+	Prompt    string `json:"prompt"`
+	Echo      bool   `json:"echo"`
 	// Fingerprint narrates pam_fprintd's own PAM messages to the reader
 	// animation: "" none, "scanning" a finger is being read, "fail" no match.
 	Fingerprint string `json:"fingerprint"`
@@ -158,11 +164,12 @@ type polkitPrompt struct {
 func (p *polkitPrompt) cancel() { p.once.Do(func() { close(p.cancelCh) }) }
 
 type polkitAgent struct {
-	conn    *dbus.Conn
-	topic   *stateTopic
-	mu      sync.Mutex
-	state   polkitFrame
-	current *polkitPrompt
+	conn      *dbus.Conn
+	topic     *stateTopic
+	mu        sync.Mutex
+	state     polkitFrame
+	current   *polkitPrompt
+	requestID uint64
 }
 
 // startPolkit registers the polkit topic and control calls unconditionally, then
@@ -170,20 +177,30 @@ type polkitAgent struct {
 func (d *daemon) startPolkit() {
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	d.polkit = a
-	a.publish()
+	a.publishLocked()
 
 	d.registerCall("polkit.submit", func(raw json.RawMessage) (any, error) {
 		var p struct {
-			Password string `json:"password"`
+			Password  string `json:"password"`
+			RequestID uint64 `json:"requestId"`
+			PromptID  uint64 `json:"promptId"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
-		a.submit(p.Password)
+		a.submit(p.Password, p.RequestID, p.PromptID)
 		return map[string]any{"ok": true}, nil
 	})
-	d.registerCall("polkit.cancel", func(json.RawMessage) (any, error) {
-		a.cancelCurrent()
+	d.registerCall("polkit.cancel", func(raw json.RawMessage) (any, error) {
+		var p struct {
+			RequestID uint64 `json:"requestId"`
+		}
+		if len(raw) != 0 {
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+		}
+		a.cancelCurrent(p.RequestID)
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -271,21 +288,26 @@ func (a *polkitAgent) BeginAuthentication(actionID, message, iconName string, de
 		return dbus.NewError(polkitErrorFailed, []interface{}{polkitNoIdentity})
 	}
 
+	program := polkitProgram(details)
 	p := &polkitPrompt{cookie: cookie, respCh: make(chan string, 1), cancelCh: make(chan struct{})}
 	a.mu.Lock()
+	if a.current != nil {
+		a.current.cancel()
+	}
+	a.requestID++
 	a.current = p
-	a.state = polkitFrame{Active: true, Message: message}
+	a.state = polkitFrame{Active: true, RequestID: a.requestID, ActionID: actionID, Program: program, Message: message}
+	a.publishLocked()
 	a.mu.Unlock()
-	a.publish()
 
 	defer func() {
 		a.mu.Lock()
 		if a.current == p {
 			a.current = nil
 			a.state = polkitFrame{}
+			a.publishLocked()
 		}
 		a.mu.Unlock()
-		a.publish()
 	}()
 
 	for attempt := range polkitMaxAttempts {
@@ -300,10 +322,29 @@ func (a *polkitAgent) BeginAuthentication(actionID, message, iconName string, de
 			return nil
 		}
 		if attempt < polkitMaxAttempts-1 {
-			a.setError(polkitRetryError)
+			a.updatePrompt(p, func(f *polkitFrame) {
+				f.Awaiting = false
+				f.Prompt = ""
+				f.Error = polkitRetryError
+			})
 		}
 	}
 	return dbus.NewError(polkitErrorFailed, []interface{}{polkitFailed})
+}
+
+// Some authorities supply the program directly. Upstream polkitd expands the
+// message itself and forwards the subject PID, not pkexec's program detail.
+// The executable basename is a display hint, never an authorization input.
+func polkitProgram(details map[string]string) string {
+	if path := details["program"]; filepath.IsAbs(path) {
+		return filepath.Base(path)
+	}
+	if pid, err := strconv.Atoi(details["polkit.subject-pid"]); err == nil && pid > 0 {
+		if path, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
+			return filepath.Base(strings.TrimSuffix(path, " (deleted)"))
+		}
+	}
+	return ""
 }
 
 // CancelAuthentication is polkitd withdrawing the request for a cookie.
@@ -356,7 +397,7 @@ func (a *polkitAgent) converse(username, cookie string, p *polkitPrompt) (bool, 
 
 	gained := false
 	awaiting := false // a prompt is on screen, waiting for the QML response
-	a.setFingerprint("")
+	a.updatePrompt(p, func(f *polkitFrame) { f.Fingerprint = "" })
 	for {
 		// Only accept a QML response while a prompt is actually pending, so a
 		// queued submit is never consumed before its prompt appears.
@@ -374,23 +415,27 @@ func (a *polkitAgent) converse(username, cookie string, p *polkitPrompt) (bool, 
 			}
 			switch {
 			case strings.HasPrefix(line, "PAM_PROMPT_ECHO_OFF "):
-				a.setPrompt(unescapeGStr(strings.TrimPrefix(line, "PAM_PROMPT_ECHO_OFF ")), false)
+				a.setPrompt(p, unescapeGStr(strings.TrimPrefix(line, "PAM_PROMPT_ECHO_OFF ")), false)
 				awaiting = true
 			case strings.HasPrefix(line, "PAM_PROMPT_ECHO_ON "):
-				a.setPrompt(unescapeGStr(strings.TrimPrefix(line, "PAM_PROMPT_ECHO_ON ")), true)
+				a.setPrompt(p, unescapeGStr(strings.TrimPrefix(line, "PAM_PROMPT_ECHO_ON ")), true)
 				awaiting = true
 			case strings.HasPrefix(line, "PAM_TEXT_INFO "):
 				msg := unescapeGStr(strings.TrimPrefix(line, "PAM_TEXT_INFO "))
-				if mentionsFinger(msg) {
-					a.setFingerprint("scanning")
-				}
-				a.setInfo(msg)
+				a.updatePrompt(p, func(f *polkitFrame) {
+					f.Info = msg
+					if mentionsFinger(msg) {
+						f.Fingerprint = "scanning"
+					}
+				})
 			case strings.HasPrefix(line, "PAM_ERROR_MSG "):
 				msg := unescapeGStr(strings.TrimPrefix(line, "PAM_ERROR_MSG "))
-				if mentionsFinger(msg) {
-					a.setFingerprint("fail")
-				}
-				a.setError(msg)
+				a.updatePrompt(p, func(f *polkitFrame) {
+					f.Error = msg
+					if mentionsFinger(msg) {
+						f.Fingerprint = "fail"
+					}
+				})
 			case line == "SUCCESS":
 				gained = true
 			case line == "FAILURE":
@@ -399,7 +444,7 @@ func (a *polkitAgent) converse(username, cookie string, p *polkitPrompt) (bool, 
 				// Unrecognized lines are surfaced as info, matching the
 				// reference's tolerance, and logged for diagnosis.
 				log.Printf("ryoku-shell: polkit helper said %q", line)
-				a.setInfo(unescapeGStr(line))
+				a.updatePrompt(p, func(f *polkitFrame) { f.Info = unescapeGStr(line) })
 			}
 		case pw := <-respCh:
 			awaiting = false
@@ -414,56 +459,46 @@ func (a *polkitAgent) converse(username, cookie string, p *polkitPrompt) (bool, 
 }
 
 // setPrompt publishes the prompt QML must render and answer over polkit.submit.
-func (a *polkitAgent) setPrompt(prompt string, echo bool) {
-	a.mu.Lock()
-	a.state.Prompt = prompt
-	a.state.Echo = echo
-	a.mu.Unlock()
-	a.publish()
+func (a *polkitAgent) setPrompt(p *polkitPrompt, prompt string, echo bool) {
+	a.updatePrompt(p, func(f *polkitFrame) {
+		f.PromptID++
+		f.Awaiting = true
+		f.Prompt = prompt
+		f.Echo = echo
+	})
 }
 
-func (a *polkitAgent) submit(pw string) {
+func (a *polkitAgent) submit(pw string, requestID, promptID uint64) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	p := a.current
-	a.mu.Unlock()
-	if p == nil {
+	if p == nil || !a.state.Awaiting ||
+		(requestID != 0 && (a.state.RequestID != requestID || a.state.PromptID != promptID)) {
 		return
 	}
 	select {
 	case p.respCh <- pw:
+		a.state.Awaiting = false
+		a.publishLocked()
 	default:
 	}
 }
 
-func (a *polkitAgent) cancelCurrent() {
+func (a *polkitAgent) cancelCurrent(requestID uint64) {
 	a.mu.Lock()
-	p := a.current
-	a.mu.Unlock()
-	if p != nil {
-		p.cancel()
+	defer a.mu.Unlock()
+	if a.current != nil && (requestID == 0 || a.state.RequestID == requestID) {
+		a.current.cancel()
 	}
 }
 
-func (a *polkitAgent) setError(msg string) {
+func (a *polkitAgent) updatePrompt(p *polkitPrompt, update func(*polkitFrame)) {
 	a.mu.Lock()
-	a.state.Error = msg
-	a.state.Prompt = ""
-	a.mu.Unlock()
-	a.publish()
-}
-
-func (a *polkitAgent) setInfo(msg string) {
-	a.mu.Lock()
-	a.state.Info = msg
-	a.mu.Unlock()
-	a.publish()
-}
-
-func (a *polkitAgent) setFingerprint(state string) {
-	a.mu.Lock()
-	a.state.Fingerprint = state
-	a.mu.Unlock()
-	a.publish()
+	defer a.mu.Unlock()
+	if a.current == p {
+		update(&a.state)
+		a.publishLocked()
+	}
 }
 
 // mentionsFinger spots pam_fprintd's narration ("place your finger", "swipe
@@ -474,10 +509,8 @@ func mentionsFinger(msg string) bool {
 	return strings.Contains(m, "finger") || strings.Contains(m, "swipe")
 }
 
-func (a *polkitAgent) publish() {
-	a.mu.Lock()
+func (a *polkitAgent) publishLocked() {
 	frame, err := json.Marshal(a.state)
-	a.mu.Unlock()
 	if err != nil || a.topic == nil {
 		return
 	}

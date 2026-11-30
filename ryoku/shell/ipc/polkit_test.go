@@ -76,6 +76,7 @@ func TestPolkitConverseSuccess(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 	p.respCh <- "hunter2"
 
 	gained, cancelled, err := a.converse("me", "C", p)
@@ -104,6 +105,7 @@ func TestPolkitConverseFailure(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 	p.respCh <- "wrong"
 
 	gained, cancelled, err := a.converse("me", "C", p)
@@ -122,6 +124,7 @@ func TestPolkitConverseCancel(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 	p.cancel() // pre-cancel: converse must pick the cancel over the pending prompt
 
 	gained, cancelled, err := a.converse("me", "C", p)
@@ -146,28 +149,37 @@ func TestPolkitCancelReportsDismissalToAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := &polkitAgent{}
 	result := make(chan *dbus.Error, 1)
 	go func() {
-		result <- a.BeginAuthentication("update", "Authorize update", "", nil, "cookie", []polkitIdentity{
+		result <- a.BeginAuthentication("update", "Authorize update", "", map[string]string{
+			"polkit.subject-pid": strconv.Itoa(os.Getpid()),
+		}, "cookie", []polkitIdentity{
 			{Kind: "unix-user", Details: map[string]dbus.Variant{"uid": dbus.MakeVariant(uint32(uid))}},
 		})
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		a.mu.Lock()
-		prompt := a.state.Prompt
+		frame := a.state
 		a.mu.Unlock()
-		if prompt != "" {
+		if frame.Awaiting {
+			if frame.Program != filepath.Base(exe) || frame.ActionID != "update" || frame.RequestID == 0 {
+				t.Errorf("authentication frame missing request identity: %+v", frame)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
-			a.cancelCurrent()
+			a.cancelCurrent(0)
 			t.Fatal("PAM did not start the password prompt")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	a.cancelCurrent()
+	a.cancelCurrent(0)
 	select {
 	case got := <-result:
 		if got == nil || got.Name != "org.freedesktop.PolicyKit1.Error.Cancelled" {
@@ -187,6 +199,7 @@ func TestPolkitConverseFingerprintScanning(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 	p.respCh <- "pw"
 	if _, _, err := a.converse("me", "C", p); err != nil {
 		t.Fatalf("converse err = %v", err)
@@ -204,6 +217,7 @@ func TestPolkitConverseFingerprintFail(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 	p.respCh <- "x"
 	if _, _, err := a.converse("me", "C", p); err != nil {
 		t.Fatalf("converse err = %v", err)
@@ -225,6 +239,7 @@ func TestPolkitConverseFingerprintSuccessWithoutResponse(t *testing.T) {
 	d := &daemon{}
 	a := &polkitAgent{topic: d.registerTopic("polkit")}
 	p := &polkitPrompt{cookie: "C", respCh: make(chan string, 1), cancelCh: make(chan struct{})}
+	a.current = p
 
 	type result struct {
 		gained, cancelled bool
@@ -291,26 +306,46 @@ func TestPolkitPickUser(t *testing.T) {
 	}
 }
 
-// submit routes the password to the active prompt; cancelCurrent fires its cancel.
-func TestPolkitSubmitCancel(t *testing.T) {
-	a := &polkitAgent{}
+func TestPolkitSubmitRejectsStaleRequestAndPrompt(t *testing.T) {
+	a := &polkitAgent{state: polkitFrame{RequestID: 7}}
 	p := &polkitPrompt{respCh: make(chan string, 1), cancelCh: make(chan struct{})}
 	a.current = p
 
-	a.submit("secret")
-	if got := <-p.respCh; got != "secret" {
-		t.Errorf("submit delivered %q, want secret", got)
+	a.setPrompt(p, "Password:", false)
+	a.submit("stale request", 6, 1)
+	a.submit("first answer", 7, 1)
+	select {
+	case got := <-p.respCh:
+		if got != "first answer" {
+			t.Fatalf("first PAM question received %q", got)
+		}
+	default:
+		t.Fatal("first PAM question did not receive the matching answer")
 	}
-	a.cancelCurrent()
+	a.submit("duplicate", 7, 1)
+	a.setPrompt(p, "Password:", false)
+	a.submit("stale prompt", 7, 1)
+	a.submit("second answer", 7, 2)
+	select {
+	case got := <-p.respCh:
+		if got != "second answer" {
+			t.Fatalf("second PAM question received %q", got)
+		}
+	default:
+		t.Fatal("second PAM question did not receive the matching answer")
+	}
+	a.cancelCurrent(6)
+	select {
+	case <-p.cancelCh:
+		t.Fatal("a stale cancellation dismissed the current request")
+	default:
+	}
+	a.cancelCurrent(7)
 	select {
 	case <-p.cancelCh:
 	default:
 		t.Error("cancelCurrent did not close the cancel channel")
 	}
-
-	// submit with no active prompt is a safe no-op.
-	a.current = nil
-	a.submit("ignored")
 }
 
 // startPolkit must register the topic and both control calls even when the agent

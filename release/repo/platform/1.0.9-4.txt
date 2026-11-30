@@ -1,0 +1,9 @@
+Autorização de administrador na Ilha
+
+• A Ilha se expande quando um aplicativo pede autorização. Mostra quem pediu e o motivo; a tela não escurece e o campo de senha já recebe o foco.
+• A senha é mascarada com estrelas. Uma senha incorreta permite tentar novamente no mesmo lugar. Ao autenticar ou cancelar, a Ilha volta ao normal.
+• O som de notificação toca uma vez por solicitação, respeitando o Não Perturbe e a configuração de sons.
+
+O Prism instala a Style-X e o supervisor juntos. Ao terminar, clique em Reiniciar a shell no Prism para ativar a mudança. Não é preciso reiniciar o computador.
+
+Esta atualização também inclui a correção anterior do Prism: ao criar Aplicativos rápidos ou regras de privacidade, selecione uma janela aberta para usar o identificador real do Hyprland.

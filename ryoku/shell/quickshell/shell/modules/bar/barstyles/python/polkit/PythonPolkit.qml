@@ -138,7 +138,7 @@ Scope {
                     TextField {
                         id: input
                         Layout.fillWidth: true
-                        enabled: RyokuServices.Polkit.active && !RyokuServices.Polkit.busy
+                        readOnly: !RyokuServices.Polkit.canAnswer
                         echoMode: RyokuServices.Polkit.echo ? TextInput.Normal : TextInput.Password
                         placeholderText: {
                             const prompt = RyokuServices.Polkit.prompt.trim();
@@ -146,7 +146,14 @@ Scope {
                         }
                         font.family: ThemeBackend.fontFamily
                         color: ThemeBackend.text
-                        onAccepted: if (enabled) RyokuServices.Polkit.submit(text)
+                        function submit(): void {
+                            if (readOnly)
+                                return;
+                            const answer = text;
+                            clear();
+                            RyokuServices.Polkit.submit(answer);
+                        }
+                        onAccepted: submit()
                         background: Rectangle {
                             radius: Math.max(0, ThemeBackend.borderRadius - 4)
                             color: ThemeBackend.surface0
@@ -167,9 +174,9 @@ Scope {
 
                         Button {
                             Layout.fillWidth: true
-                            enabled: RyokuServices.Polkit.active && !RyokuServices.Polkit.busy
+                            enabled: RyokuServices.Polkit.canAnswer
                             text: RyokuServices.Polkit.busy ? I18n.t("polkit.checking", "Checking...") : I18n.t("polkit.authenticate", "Authenticate")
-                            onClicked: RyokuServices.Polkit.submit(input.text)
+                            onClicked: input.submit()
                         }
                     }
                 }

@@ -1,6 +1,10 @@
 # Changelog: ryoku/shell/
 
 ## Unreleased
+- **Style-X asks for administrator authorization in the Island.** It shows the
+  requesting application and action, focuses a star-masked password field, and
+  uses the configured notification sound. An incorrect password can be retried
+  in place; cancelling or completing authorization restores the Island.
 - **Prism uses the real window identity for Quick Apps and capture protection.**
   Select a running window instead of relying on an installed app's metadata,
   which can differ from the identity the compositor sees.
