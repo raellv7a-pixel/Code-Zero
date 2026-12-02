@@ -158,6 +158,7 @@ install -Dm644 -- "$port/voxtype/control.py" "$payload/ryokuPort/voxtype/control
 install -m 644 -- "$root/ryoku/wm/hyprland/style_x_voice.py" "$payload/ryokuPort/voxtype/"
 install -m 644 -- "$root/ryoku/wm/hyprland/qml/ConfigReloadBridge.qml" "$payload/ryokuPort/IrisVoxtypeReloadBridge.qml"
 install -m 644 -- "$port/"{IrisCodeZeroUpdates,IrisReleaseNotes}.qml "$payload/ryokuPort/"
+install -m 644 -- "$port/"{IrisGamingBoot.qml,gaming-boot-status.py} "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices,DesktopTransaction,DesktopList}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisQuickApps{Settings,Page}.qml "$payload/ryokuPort/"
@@ -201,6 +202,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'IrisPolkitIsland 1.0 IrisPolkitIsland.qml' \
   'singleton IrisPolkitPresentation 1.0 IrisPolkitPresentation.qml' \
   'singleton RyokuSessionActions 1.0 RyokuSessionActions.qml' \
+  'singleton IrisGamingBoot 1.0 IrisGamingBoot.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
   'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
   'IrisAppAppearance 1.0 IrisAppAppearance.qml' \
@@ -2840,6 +2842,89 @@ for overlay in ("voice-bubble", "voice-island"):
     runpy.run_path(str(notifications.parent / (overlay + ".py")))["apply"](payload, patch)
 runpy.run_path(str(notifications.parent / "polkit-island.py"))["apply"](payload, patch)
 
+patch("session/IrisSessionScreen.qml", [
+    ('            case "reboot": Session.reboot(); break',
+     '''            case "reboot": Session.reboot(); break
+            case "gaming": IrisGamingBoot.request(); break'''),
+    ('''                    { id: "logout", icon: "logout", label: Translation.tr("Log Out"), confirm: true }
+                ]''',
+     '''                    { id: "logout", icon: "logout", label: Translation.tr("Log Out"), confirm: true }
+                ].concat(IrisGamingBoot.available && !IrisGamingBoot.busy
+                    ? [{ id: "gaming", icon: "sports_esports", label: Translation.tr("Restart in Gaming mode (EAC)"), confirm: true }]
+                    : [])'''),
+    ('''                    const action = stage.actions[index]
+                    stage.focusIndex = index''',
+     '''                    const action = stage.actions[index]
+                    if (!action) return
+                    stage.focusIndex = index'''),
+    ('''                    stage.focusIndex = index
+                    window.runAction(stage.actions[index].id)''',
+     '''                    const action = stage.actions[index]
+                    if (!action) return
+                    stage.focusIndex = index
+                    window.runAction(action.id)'''),
+    ('''                        stage.trigger(stage.focusIndex)
+                    } else {''',
+     '''                        if (!event.isAutoRepeat) stage.trigger(stage.focusIndex)
+                    } else {'''),
+    ('''                                width: Math.round(76 * stage.d)
+                                height: disc.height''',
+     '''                                readonly property bool gaming: action.modelData.id === "gaming"
+                                width: Math.round((action.gaming ? 116 : 76) * stage.d)
+                                height: disc.height'''),
+    ('''                                    width: parent.width
+                                    height: width''',
+     '''                                    width: Math.round(76 * stage.d)
+                                    height: width'''),
+    ('''                                    text: action.armed ? Translation.tr("Confirm") : action.modelData.label''',
+     '''                                    width: action.gaming ? action.width : implicitWidth
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: action.gaming ? Text.WordWrap : Text.NoWrap
+                                    text: action.armed ? Translation.tr("Confirm") : action.modelData.label'''),
+    ('''                        text: stage.pendingAction
+                            ? Translation.tr("Press %1 again to continue").arg(stage.pendingAction.label)
+                            : Translation.tr("Up %1").arg(DateTime.uptime)''',
+     '''                        Layout.maximumWidth: Math.max(1, stage.width - 32 * stage.d)
+                        wrapMode: Text.WordWrap
+                        horizontalAlignment: Text.AlignHCenter
+                        text: stage.pending === "gaming"
+                            ? Translation.tr("Confirm to boot into Gaming mode once. Your default boot will not change.")
+                            : stage.pendingAction
+                                ? Translation.tr("Press %1 again to continue").arg(stage.pendingAction.label)
+                                : Translation.tr("Up %1").arg(DateTime.uptime)'''),
+    ('''                Loader {
+                    anchors.fill: parent
+                    active: stage.scene.length > 0''',
+     '''                IrisText {
+                    z: 1
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 26 * stage.d
+                    width: Math.max(1, Math.min(implicitWidth, stage.width - 32 * stage.d))
+                    visible: IrisGamingBoot.kernel.length > 0
+                    opacity: window.presentationShown ? 1 : 0
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    color: IrisStyle.onSceneSecondary
+                    font.pixelSize: IrisStyle.typeLabel
+                    text: {
+                        const kernel = Translation.tr("Kernel: %1").arg(IrisGamingBoot.kernel)
+                        if (IrisGamingBoot.active)
+                            return kernel + " · " + Translation.tr("Gaming mode (EAC) active")
+                        if (IrisGamingBoot.availability === "ready")
+                            return kernel + " · " + Translation.tr("Gaming mode (EAC) inactive")
+                        if (IrisGamingBoot.availability === "unavailable")
+                            return kernel + " · " + Translation.tr("Gaming mode (EAC) unavailable")
+                        return kernel
+                    }
+                }
+
+                Loader {
+                    anchors.fill: parent
+                    active: stage.scene.length > 0'''),
+])
+
 hotspot_toggle = Path("modules/common/models/quickToggles/HotspotToggle.qml")
 hotspot_source = Path(sys.argv[2]).parents[1] / hotspot_toggle
 (payload / hotspot_toggle).write_text(re.sub(r"(?m)^import inir(?=\.|\s)", "import qs", hotspot_source.read_text()))
@@ -2861,7 +2946,7 @@ for view in (payload / "ryokuPort").glob("Iris*.qml"):
 locale_dir = Path(sys.argv[2])
 catalog = payload / "translations/pt_BR.json"
 localized = json.loads(catalog.read_text())
-for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "window-privacy", "app-menu", "voice-bubble", "voice-island", "voxtype", "orbit"):
+for source in ("desktop", "options", "port", "shortcuts", "prism", "organization", "vitals", "recording", "quick-apps", "weather", "media", "notifications", "privacy", "window-privacy", "app-menu", "voice-bubble", "voice-island", "voxtype", "orbit", "gaming-boot"):
     localized.update(json.loads((locale_dir / (source + ".json")).read_text()))
 catalog.write_text(json.dumps(localized, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 PY

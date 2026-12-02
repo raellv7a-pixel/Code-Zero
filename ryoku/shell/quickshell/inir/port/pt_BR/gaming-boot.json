@@ -1,0 +1,14 @@
+{
+  "Restart in Gaming mode (EAC)": "Reiniciar em modo Gaming (EAC)",
+  "Kernel: %1": "Kernel: %1",
+  "Gaming mode (EAC) active": "Modo Gaming (EAC) ativo",
+  "Gaming mode (EAC) inactive": "Modo Gaming (EAC) inativo",
+  "Gaming mode (EAC) unavailable": "Modo Gaming (EAC) indisponível",
+  "Confirm to boot into Gaming mode once. Your default boot will not change.": "Confirme para iniciar em modo Gaming uma vez. A inicialização padrão não muda.",
+  "Gaming restart unavailable": "Reinício em modo Gaming indisponível",
+  "The CachyOS EAC kernel or its boot entry is no longer available.": "O kernel CachyOS EAC ou sua entrada de inicialização não está mais disponível.",
+  "Gaming restart cancelled": "Reinício em modo Gaming cancelado",
+  "No Gaming restart was requested.": "Nenhum reinício em modo Gaming foi solicitado.",
+  "Could not restart in Gaming mode": "Não foi possível reiniciar em modo Gaming",
+  "Check the CachyOS EAC boot entry and administrator authorization before trying again.": "Verifique a entrada de inicialização do CachyOS EAC e a autorização de administrador antes de tentar novamente."
+}
