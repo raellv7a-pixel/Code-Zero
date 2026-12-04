@@ -287,7 +287,7 @@ func registerProwlProxy(mux *http.ServeMux, rashinPort int) {
 func prowlProxyHandler(rashinPort int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !validProwlProxyRequest(r, rashinPort) {
-			writeProwlProxyError(w, http.StatusForbidden, "forbidden", "cross_site", "Prowl requests are limited to Rashin's local console")
+			writeProwlProxyError(w, http.StatusForbidden, "forbidden", "cross_site", "Prowl requests are limited to the local X IA workspace")
 			return
 		}
 		rest := strings.Trim(r.PathValue("rest"), "/")
@@ -336,7 +336,7 @@ func prowlProxyHandler(rashinPort int) http.HandlerFunc {
 		resp, err := prowlGatewayHTTPClient.Do(upstream)
 		if err != nil {
 			_ = ensureGateway()
-			writeProwlProxyError(w, http.StatusServiceUnavailable, "unavailable", "gateway_down", "Prowl's gateway is not running; Rashin is starting it")
+			writeProwlProxyError(w, http.StatusServiceUnavailable, "unavailable", "gateway_down", "Prowl's gateway is not running; X IA is starting it")
 			return
 		}
 		defer resp.Body.Close()

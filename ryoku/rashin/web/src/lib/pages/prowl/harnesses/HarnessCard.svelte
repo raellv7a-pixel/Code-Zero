@@ -54,7 +54,7 @@
   <dl class="facts">
     <div><dt>Prowl plug-in</dt><dd>{connected ? "Connected" : "Not connected"}</dd></div>
     <div><dt>Model default</dt><dd>{harness.active ? "Prowl auto" : "Harness choice"}</dd></div>
-    <div><dt>X-IA wiring</dt><dd>{harness.rashinWired ? "Connected" : "Not connected"}</dd></div>
+    <div><dt>X IA wiring</dt><dd>{harness.rashinWired ? "Connected" : "Not connected"}</dd></div>
     <div><dt>Skills</dt><dd>{skillLabel}{harness.skillCount ? ` · ${harness.skillCount} found` : ""}</dd></div>
     {#if harness.model || harness.provider}<div><dt>Current model</dt><dd>{[harness.model, harness.provider].filter(Boolean).join(" / ")}</dd></div>{/if}
   </dl>

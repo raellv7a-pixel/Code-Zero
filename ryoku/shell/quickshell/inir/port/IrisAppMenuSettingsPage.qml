@@ -33,16 +33,13 @@ Loader {
         Item {
             Layout.preferredWidth: PrismTheme.dp(24)
             Layout.preferredHeight: Layout.preferredWidth
-            Image {
+            IrisAppMenuIcon {
                 id: icon
                 anchors.fill: parent
-                source: label.entry ? IrisAppMenuStore.icon(label.entry) : ""
-                sourceSize.width: width
-                sourceSize.height: height
-                fillMode: Image.PreserveAspectFit
+                entry: label.entry
             }
             PrismGlyph {
-                visible: icon.status !== Image.Ready
+                visible: !icon.ready
                 anchors.centerIn: parent
                 text: label.glyph
                 color: PrismTheme.ink2

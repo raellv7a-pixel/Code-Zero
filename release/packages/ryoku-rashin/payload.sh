@@ -42,7 +42,7 @@ install)
 	install -Dm755 "$RYOKU_BUILD_DIR/rashin-app" "$destdir/usr/bin/rashin-app"
 	install -Dm644 "$RYOKU_SRC/ryoku/rashin/app/rashin-app.desktop" \
 		"$destdir/usr/share/applications/rashin-app.desktop"
-	install -Dm644 "$RYOKU_SRC/ryoku/rashin/app/logo.svg" \
+	install -Dm644 "$RYOKU_SRC/ryoku/assets/brand/x-liquid/x-ice.svg" \
 		"$destdir/usr/share/icons/hicolor/scalable/apps/rashin-app.svg"
 	# The guard runs a collector only for a tool that is installed or has its
 	# local data, so an idle box with none of them launches nothing.

@@ -37,7 +37,7 @@
   const pickedAgentModel = $derived(ryoku.state.models.find((model) => model.id === ryoku.state.pick));
 </script>
 
-<Card title="X-IA lanes" lead="Choose Ask's route and the model pick shared by Agent sessions.">
+<Card title="X IA lanes" lead="Choose Ask's route and the model pick shared by Agent sessions.">
   <div class="lanes">
     <section class="lane">
       <header>
@@ -48,7 +48,7 @@
         <Chip tone={quick?.ready ? "plate" : "alert"}>{quick?.ready ? "Ready" : "Not ready"}</Chip>
       </header>
       {#if error}
-        <Empty title="Ask route state is unavailable" body="Start the X-IA service, then return here to choose an Ask route." />
+        <Empty title="Ask route state is unavailable" body="Start the X IA service, then return here to choose an Ask route." />
       {:else if quick}
         <p>{quick.ready ? "Ask uses the Agent model or a selected Prowl route." : (quick.reason || "Choose the Agent model or connect a routable Prowl provider.")}</p>
         <dl>

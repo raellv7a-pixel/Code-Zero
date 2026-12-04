@@ -656,7 +656,7 @@ func (c *acpConn) Initialize(cwd string) error {
 			"terminal": false,
 		},
 		"clientInfo": map[string]any{
-			"name": "ryoku-rashin", "title": "Ryoku Rashin", "version": "1",
+			"name": "ryoku-rashin", "title": "X IA", "version": "1",
 		},
 	})
 	if err != nil {

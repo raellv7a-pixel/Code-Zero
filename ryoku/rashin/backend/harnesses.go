@@ -631,7 +631,7 @@ func chatHarnessRouting(ctx context.Context, id string) chatAgentRouting {
 			reason = setup.Reason
 		}
 		if !setup.Routable && reason == "" {
-			reason = "Prowl has no provider connected; open Prowl > Providers in Rashin"
+			reason = "Prowl has no provider connected; open Prowl > Providers in X IA"
 		}
 		return chatAgentRouting{Active: true, Pending: !setup.Routable, Reason: reason}
 	}
@@ -694,7 +694,7 @@ func routeProwlHarness(ctx context.Context, id string, activate bool) (bool, str
 	}
 	reason := gatewayErr.Message
 	if reason == "" {
-		reason = "Prowl has no provider connected; open Prowl > Providers in Rashin"
+		reason = "Prowl has no provider connected; open Prowl > Providers in X IA"
 	}
 	return true, reason, nil
 }

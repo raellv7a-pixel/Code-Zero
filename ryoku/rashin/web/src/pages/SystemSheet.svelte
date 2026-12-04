@@ -104,7 +104,7 @@
 <Page
   title="System"
   gloss="演算"
-  lead="Every unit, timer, socket and disk on this box. This sheet only reads; X-IA never executes a tip."
+  lead="Every unit, timer, socket and disk on this box. This sheet only reads; X IA never executes a tip."
 >
   {#snippet tools()}
     <Chip tone={actTips ? "alert" : "line"}>{actTips ? `${actTips} need action` : "0 urgent tips"}</Chip>

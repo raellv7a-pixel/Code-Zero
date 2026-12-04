@@ -97,7 +97,7 @@ func TestResolveQuickTargetReportsUnroutableGateway(t *testing.T) {
 		fmt.Fprint(w, `{"routable":false,"reason":"no models","harnesses":[]}`)
 	})
 	_, err := resolveQuickTarget(defaultConfig())
-	if err == nil || err.Error() != "Prowl has no provider connected; open Prowl > Providers in X-IA" {
+	if err == nil || err.Error() != "Prowl has no provider connected; open Prowl > Providers in X IA" {
 		t.Fatalf("error = %v", err)
 	}
 }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#F2F5FA">
+<title>Code Zero — X Liquid 2</title>
+<g id="x-mark" fill="currentColor">
+  <path d="M111 129 H169 Q181 129 190 140 L233 195 L196 237 L107 143 Q100 135 111 129 Z"/>
+  <path d="M106 365 L309 140 Q319 128 334 128 H395 Q400 128 396 134 L192 371 Q182 383 168 383 H116 Q100 383 106 365 Z"/>
+  <path d="M275 309 L312 266 L397 368 Q405 382 389 383 H341 Q328 383 320 373 Z"/>
+</g>
+</svg>

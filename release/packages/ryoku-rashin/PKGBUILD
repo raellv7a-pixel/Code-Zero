@@ -12,9 +12,9 @@
 pkgname=ryoku-rashin
 install=ryoku-rashin.install
 pkgver=${RYOKU_PKGVER:-0.1.0}
-pkgrel=2
+pkgrel=3
 epoch=1
-pkgdesc="X-IA: local agent service and Style-X workspace"
+pkgdesc="X IA: local agent service and Style-X workspace"
 arch=('x86_64')
 url="https://ryoku.dev"
 license=('GPL-3.0-or-later')

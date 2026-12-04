@@ -182,18 +182,14 @@ Item {
     component AppIcon: Item {
         id: icon
         required property var entry
-        Image {
+        IrisAppMenuIcon {
             id: glyph
             anchors.fill: parent
-            source: icon.entry ? IrisAppMenuStore.icon(icon.entry) : ""
-            sourceSize.width: Math.round(width)
-            sourceSize.height: Math.round(height)
-            fillMode: Image.PreserveAspectFit
-            asynchronous: true
+            entry: icon.entry
         }
         MaterialSymbol {
             anchors.centerIn: parent
-            visible: glyph.status !== Image.Ready
+            visible: !glyph.ready
             text: "apps"
             iconSize: Math.round(icon.width * 0.65)
             color: IrisStyle.textSecondary

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#46D9AB">
+<title>Code Zero — X Liquid 2</title>
+<defs>
+ <linearGradient id="body" x1="0" y1="0" x2="0.72" y2="1">
+  <stop stop-color="#fff" stop-opacity=".13"/><stop offset=".35" stop-color="#fff" stop-opacity=".025"/><stop offset=".67" stop-color="#fff" stop-opacity=".01"/><stop offset="1" stop-color="#000" stop-opacity=".11"/>
+ </linearGradient>
+ <linearGradient id="rim" x1="0" y1="0" x2=".82" y2="1">
+  <stop stop-color="#fff" stop-opacity=".94"/><stop offset=".26" stop-color="#fff" stop-opacity=".47"/><stop offset=".53" stop-color="#777" stop-opacity=".12"/><stop offset=".82" stop-color="#000" stop-opacity=".32"/><stop offset="1" stop-color="#fff" stop-opacity=".52"/>
+ </linearGradient>
+ <linearGradient id="inner" x1="0" y1="0" x2="1" y2="1">
+  <stop stop-color="#000" stop-opacity=".2"/><stop offset=".40" stop-color="#fff" stop-opacity=".035"/><stop offset=".76" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity=".72"/>
+ </linearGradient>
+ <linearGradient id="spec" x1="0" y1="0" x2="1" y2=".85">
+  <stop stop-color="#fff" stop-opacity=".88"/><stop offset=".56" stop-color="#fff" stop-opacity=".33"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+ </linearGradient>
+ <linearGradient id="reflection" x1="0" y1="0" x2=".3" y2="1">
+  <stop stop-color="#fff" stop-opacity=".23"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+ </linearGradient>
+ <radialGradient id="edgeDepth" cx=".47" cy=".44" r=".73">
+  <stop offset=".52" stop-color="#000" stop-opacity="0"/><stop offset=".82" stop-color="#000" stop-opacity=".025"/><stop offset="1" stop-color="#000" stop-opacity=".18"/>
+ </radialGradient>
+</defs>
+<g id="x-mark" fill="currentColor">
+  <path d="M111 129 H169 Q181 129 190 140 L233 195 L196 237 L107 143 Q100 135 111 129 Z"/>
+  <path d="M106 365 L309 140 Q319 128 334 128 H395 Q400 128 396 134 L192 371 Q182 383 168 383 H116 Q100 383 106 365 Z"/>
+  <path d="M275 309 L312 266 L397 368 Q405 382 389 383 H341 Q328 383 320 373 Z"/>
+</g>
+<g id="glass">
+ <path d="M252 28 C330 27 392 37 435 79 C476 120 486 183 484 255 C482 331 475 390 432 434 C391 477 329 484 253 483 C176 483 115 475 76 433 C36 391 28 330 28 253 C28 176 37 113 80 75 C121 36 184 29 252 28 Z" fill="url(#body)"/>
+ <path d="M252 28 C330 27 392 37 435 79 C476 120 486 183 484 255 C482 331 475 390 432 434 C391 477 329 484 253 483 C176 483 115 475 76 433 C36 391 28 330 28 253 C28 176 37 113 80 75 C121 36 184 29 252 28 Z" fill="url(#edgeDepth)"/>
+ <path d="M252 28 C330 27 392 37 435 79 C476 120 486 183 484 255 C482 331 475 390 432 434 C391 477 329 484 253 483 C176 483 115 475 76 433 C36 391 28 330 28 253 C28 176 37 113 80 75 C121 36 184 29 252 28 Z" fill="none" stroke="#000" stroke-opacity=".13" stroke-width="4"/>
+ <path d="M252 28 C330 27 392 37 435 79 C476 120 486 183 484 255 C482 331 475 390 432 434 C391 477 329 484 253 483 C176 483 115 475 76 433 C36 391 28 330 28 253 C28 176 37 113 80 75 C121 36 184 29 252 28 Z" fill="none" stroke="url(#rim)" stroke-width="5"/>
+ <path d="M252 39 C329 38 387 48 427 88 C466 127 475 185 473 255 C471 330 463 387 424 426 C386 466 327 474 253 472 C178 472 120 463 84 425 C47 386 39 329 39 253 C39 179 48 119 88 83 C126 47 185 40 252 39 Z" fill="none" stroke="url(#inner)" stroke-width="8"/>
+ <path d="M47 172 C55 109 89 66 145 51 C202 35 299 38 361 57 C407 72 438 101 458 145 C390 119 334 118 259 138 C185 159 120 190 47 172 Z" fill="url(#reflection)"/>
+ <path d="M48 167 C56 110 85 77 126 59 C157 46 194 43 225 42" fill="none" stroke="url(#spec)" stroke-width="8" stroke-linecap="round"/>
+ <path d="M63 130 C74 106 91 87 113 75" fill="none" stroke="#fff" stroke-opacity=".88" stroke-width="3.5" stroke-linecap="round"/>
+ <path d="M279 471 C360 469 415 450 449 399 C459 384 465 365 469 345" fill="none" stroke="#fff" stroke-opacity=".49" stroke-width="4.5" stroke-linecap="round"/>
+</g>
+</svg>

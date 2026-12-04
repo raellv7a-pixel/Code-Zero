@@ -133,7 +133,7 @@
     <section class="conversation" aria-label={lane === "ryoku" ? "Chat with the Needle" : `Chat with ${store.state.agent || "Hermes"}`}>
       <header class="conversation-head">
         <div class="conversation-name">
-          <span class="t-label">X-IA workspace</span>
+          <span class="t-label">X IA workspace</span>
           <div><h1>{title}</h1><span class="t-jp">{gloss}</span></div>
         </div>
         <div class="pane-reveals">

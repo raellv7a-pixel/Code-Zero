@@ -42,11 +42,16 @@ type styleXAppearance struct {
 	Scale         float64 `json:"scale"`
 }
 
+type styleXMaterial struct {
+	Glass bool `json:"glass"`
+}
+
 // Theme is what the dashboard needs to wear the desktop's look.
 type Theme struct {
 	Roles        map[string]string `json:"roles"`
 	Source       string            `json:"source"` // "style-x", "scheme", "wallpaper", or "default"
 	Appearance   *styleXAppearance `json:"appearance,omitempty"`
+	Material     *styleXMaterial   `json:"material,omitempty"`
 	ReduceMotion bool              `json:"reduceMotion"`
 }
 

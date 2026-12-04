@@ -1,0 +1,1 @@
+../../../ryoku/assets/brand/x-liquid/XLiquidIcon.qml

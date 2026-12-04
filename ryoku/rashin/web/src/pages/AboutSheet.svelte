@@ -21,7 +21,7 @@
   $effect(() => { void load(); });
 </script>
 
-<Page title="About X-IA" gloss="案内" lead="Build details, local paths, and keyboard shortcuts.">
+<Page title="About X IA" gloss="案内" lead="Build details, local paths, and keyboard shortcuts.">
   <div class="about-layout">
     <AboutDetails {about} {manifest} {error} />
     <ShortcutsCard />

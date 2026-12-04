@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+pkgname=code-zero-app-x-writer
+pkgver=0.1.0
+pkgrel=2
+pkgdesc='Native Style-X text editor for Code Zero'
+arch=('x86_64')
+url='https://github.com/raellv7a-pixel/Code-Zero'
+license=('GPL-3.0-or-later')
+depends=('qt6-base>=6.9' 'qt6-declarative>=6.9' 'qt6-wayland' 'qt6-svg' 'enchant')
+makedepends=('cmake' 'ninja' 'pkgconf')
+optdepends=('ryoku-style-x-pilot: shared appearance, notes, tasks and calendar'
+            'hunspell: Enchant spell-check provider'
+            'hunspell-pt-br: Brazilian Portuguese spell-check dictionary')
+
+_app="$startdir/../../../ryoku/apps/xwriter"
+
+build() {
+    cmake -S "$_app" -B "$srcdir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build "$srcdir/build"
+}
+
+check() {
+    ctest --test-dir "$srcdir/build" -R '^xwriter-' --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

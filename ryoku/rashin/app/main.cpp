@@ -24,7 +24,7 @@ constexpr const char *kBootPage = R"HTML(
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="dark">
-<title>X-IA</title>
+<title>X IA</title>
 <style>
   html, body {
     width: 100%;
@@ -65,7 +65,7 @@ constexpr const char *kBootPage = R"HTML(
 <body>
   <main>
     <span class="family">Style-X / AI workspace</span>
-    <h1>X-IA</h1>
+    <h1>X IA</h1>
     <p>Starting the local service…</p>
   </main>
 </body>
@@ -442,7 +442,8 @@ void activate(GtkApplication *application, gpointer data) {
     webkit_web_view_set_background_color(state->web_view, &black);
 
     state->window = gtk_application_window_new(application);
-    gtk_window_set_title(GTK_WINDOW(state->window), "X-IA");
+    gtk_window_set_title(GTK_WINDOW(state->window), "X IA");
+    gtk_window_set_icon_name(GTK_WINDOW(state->window), "rashin-app");
     gtk_window_set_default_size(GTK_WINDOW(state->window), state->width, state->height);
     gtk_container_add(GTK_CONTAINER(state->window), GTK_WIDGET(state->web_view));
 
@@ -469,7 +470,7 @@ void activate(GtkApplication *application, gpointer data) {
 int main(int argc, char **argv) {
     AppState state;
     state.explicit_sync_override = disable_nvidia_explicit_sync();
-    g_set_application_name("X-IA");
+    g_set_application_name("X IA");
     state.application = gtk_application_new(
         "dev.ryoku.rashin", G_APPLICATION_DEFAULT_FLAGS);
 

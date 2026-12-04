@@ -1,0 +1,907 @@
+--- a/services/Notepad.qml
++++ b/services/Notepad.qml
+@@ -5,6 +5,7 @@
+ import Quickshell
+ import Quickshell.Io
+ import QtQuick
++import "../ryokuPort/WriterRecords.js" as WriterRecords
+ 
+ /**
+  * Multi-tab persistent notepad.
+@@ -17,65 +18,81 @@
+     readonly property string tabsFilePath: `${Directories.stateUserPath}/notepad-tabs.json`
+     readonly property string legacyFilePath: Directories.notepadPath
+ 
+-    // Current tab state
+     property int currentTab: 0
+-    property var tabs: [{ title: "Note 1", text: "" }]
+-    // Convenience: current tab text (backward compat)
++    property var tabs: [WriterRecords.identify({ title: Translation.tr("Note %1").arg(1), text: "" })]
+     readonly property string text: (tabs[currentTab]?.text) ?? ""
++    property bool writerReady: false
++    property bool _writeOk: false
++    property string _stored: ""
+ 
+     function setTextValue(newText) {
+-        if (currentTab < 0 || currentTab >= tabs.length) return
+-        const t = tabs.slice()
+-        t[currentTab] = Object.assign({}, t[currentTab], { text: newText })
+-        tabs = t
+-        _save()
++        const next = tabs.slice()
++        next[currentTab] = WriterRecords.revise(next[currentTab], { text: newText })
++        writerCommit(next, currentTab)
+     }
+ 
+     function setTabTitle(index, title) {
+         if (index < 0 || index >= tabs.length) return
+-        const t = tabs.slice()
+-        t[index] = Object.assign({}, t[index], { title: title })
+-        tabs = t
+-        _save()
++        const next = tabs.slice()
++        next[index] = WriterRecords.revise(next[index], { title: title })
++        writerCommit(next, currentTab)
+     }
+ 
+     function addTab(title) {
+-        const t = tabs.slice()
+-        const name = title || `Note ${t.length + 1}`
+-        t.push({ title: name, text: "" })
+-        tabs = t
+-        currentTab = t.length - 1
+-        _save()
++        writerCommit([...tabs, writerNew({ title: title || Translation.tr("Note %1").arg(tabs.length + 1) })], tabs.length)
+     }
+ 
+     function removeTab(index) {
+-        if (tabs.length <= 1) return // Keep at least one tab
+-        const t = tabs.slice()
+-        t.splice(index, 1)
+-        tabs = t
+-        if (currentTab >= t.length) currentTab = t.length - 1
+-        _save()
++        if (tabs.length <= 1 || index < 0 || index >= tabs.length) return
++        writerCommit(tabs.filter((_, i) => i !== index))
+     }
+ 
+     function switchTab(index) {
+-        if (index < 0 || index >= tabs.length) return
+-        currentTab = index
+-        _save()
++        if (index >= 0 && index < tabs.length && index !== currentTab) writerCommit(tabs, index)
+     }
+ 
+-    // Guard: FileView fires onLoaded after our own setText() write (it watches
+-    // the file). Without this, a self-write reload re-parses a stale/cached
+-    // buffer and reassigns tabs/currentTab mid-edit, dropping freshly added
+-    // tabs or their text. Skip the reload that our own save triggers.
+-    property bool _saving: false
++    function writerNew(fields) {
++        return WriterRecords.identify(Object.assign({ title: Translation.tr("Note %1").arg(tabs.length + 1), text: "" }, fields))
++    }
+ 
+-    function _save() {
+-        _saving = true
+-        tabsFileView.setText(JSON.stringify({ currentTab: currentTab, tabs: tabs }))
++    function _store(next, selected) {
++        const contents = JSON.stringify({ currentTab: selected, tabs: next })
++        if (_stored === contents) return true
++        _writeOk = false
++        tabsFileView.setText(contents)
++        if (_writeOk) _stored = contents
++        return _writeOk
++    }
++
++    function writerCommit(next, selected) {
++        if (!writerReady) return false
++        // The sidebar requires a current tab. Removing the final note replaces it
++        // with an empty note of a different identity, not a rewrite of the old row.
++        if (!next.length) next = [writerNew({ title: Translation.tr("Note %1").arg(1) })]
++        if (selected === undefined) {
++            const index = next.findIndex(row => row.id === tabs[currentTab]?.id)
++            selected = index < 0 ? Math.min(currentTab, next.length - 1) : index
++        }
++        if (!_store(next, selected)) return false
++        tabs = next
++        currentTab = selected
++        return true
++    }
++
++    function _loadTabs(rows, index, persist) {
++        const next = rows.map(row => WriterRecords.identify(row))
++        const selected = Math.max(0, Math.min(index ?? 0, next.length - 1))
++        // FileView cannot start a write from within its own load callback.
++        Qt.callLater(() => {
++            if (persist && !_store(next, selected)) return
++            tabs = next
++            currentTab = selected
++            writerReady = true
++        })
+     }
+ 
+     function refresh() {
+-        tabsFileView.reload()
++        if (!writerReady) tabsFileView.reload()
+     }
+ 
+     Component.onCompleted: refresh()
+@@ -86,18 +103,21 @@
+         path: Qt.resolvedUrl(root.tabsFilePath)
+         printErrors: false
+ 
++        atomicWrites: true
++        blockWrites: true
++        onSaved: root._writeOk = true
++
+         onLoaded: {
+-            if (root._saving) { root._saving = false; return }
+             try {
+-                const data = JSON.parse(tabsFileView.text())
++                root._stored = tabsFileView.text()
++                const data = JSON.parse(root._stored)
+                 if (Array.isArray(data.tabs) && data.tabs.length > 0) {
+-                    root.tabs = data.tabs
+-                    root.currentTab = Math.max(0, Math.min(data.currentTab ?? 0, data.tabs.length - 1))
++                    root._loadTabs(data.tabs, data.currentTab,
++                                   data.tabs.some(row => !WriterRecords.documentId(row.id) || !row.rev))
+                     return
+                 }
+             } catch (e) {}
+-            // Invalid/empty JSON — try legacy migration
+-            legacyFileView.path = Qt.resolvedUrl(root.legacyFilePath)
++            console.warn("[Notepad] Invalid notes storage; leaving it unchanged")
+         }
+ 
+         onLoadFailed: (error) => {
+@@ -120,21 +140,19 @@
+         printErrors: false
+ 
+         onLoaded: {
+-            const content = legacyFileView.text()
+-            root.tabs = [{ title: "Note 1", text: content || "" }]
+-            root.currentTab = 0
+-            root._save()
++            root._loadTabs([{ title: Translation.tr("Note %1").arg(1), text: legacyFileView.text() || "" }], 0, true)
+         }
+ 
+         onLoadFailed: error => {
+-            if (error !== FileViewError.FileNotFound)
+-                console.log("[Notepad] Error loading legacy notepad:", error)
+-            // No legacy file either — fresh start
+-            const parentDir = root.tabsFilePath.substring(0, root.tabsFilePath.lastIndexOf('/'))
+-            Quickshell.execDetached(["mkdir", "-p", parentDir])
+-            root.tabs = [{ title: "Note 1", text: "" }]
+-            root.currentTab = 0
+-            root._save()
++            if (error === FileViewError.FileNotFound) mkdir.running = true
++        }
++    }
++
++    Process {
++        id: mkdir
++        command: ["mkdir", "-p", root.tabsFilePath.substring(0, root.tabsFilePath.lastIndexOf('/'))]
++        onExited: (code, status) => {
++            if (code === 0) root._loadTabs([{ title: Translation.tr("Note %1").arg(1), text: "" }], 0, true)
+         }
+     }
+ }
+--- a/services/Todo.qml
++++ b/services/Todo.qml
+@@ -5,6 +5,7 @@
+ import Quickshell;
+ import Quickshell.Io;
+ import QtQuick;
++import "../ryokuPort/WriterRecords.js" as WriterRecords
+ 
+ /**
+  * Simple to-do list manager with two-way text file sync.
+@@ -39,86 +40,87 @@
+     property string txtFilePath: Directories.todoTxtPath
+     property var list: []
+ 
+-    // Guard flag: when true, skip writing txt back (because we're
+-    // processing a txt change and the file is already up-to-date)
+-    property bool _suppressTxtWrite: false
+-
+-    // Startup guard: ignore txt onFileChanged until initial write settles.
+-    // Without this, the watcher can catch a truncated/empty intermediate state
+-    // from the initial setText() and destroy the list.
+-    property bool _startupLock: true
+-
+-    // --- Public API ---
++    property bool writerReady: false
++    property bool _writeOk: false
++    property string _stored: ""
++    property string _lastMirror: ""
++    property int _generation: 0
++    property int _readGeneration: 0
++
++    function writerNew(fields) {
++        return WriterRecords.identify(Object.assign({ content: "", done: false, due: "", document: "", excerpt: "" }, fields))
++    }
+ 
+     function addItem(item) {
+-        list.push(item)
+-        root.list = list.slice(0)
+-        _persistAll()
++        writerCommit([...list, writerNew(item)])
+     }
+ 
+     function addTask(desc) {
+-        addItem({ "content": desc, "done": false })
+-    }
+-
+-    function markDone(index) {
+-        if (index >= 0 && index < list.length) {
+-            list[index].done = true
+-            root.list = list.slice(0)
+-            _persistAll()
+-        }
+-    }
+-
+-    function markUnfinished(index) {
+-        if (index >= 0 && index < list.length) {
+-            list[index].done = false
+-            root.list = list.slice(0)
+-            _persistAll()
+-        }
+-    }
++        addItem({ content: desc, done: false })
++    }
++
++    function _setDone(index, done) {
++        if (index < 0 || index >= list.length || list[index].done === done) return
++        const next = list.slice()
++        next[index] = WriterRecords.revise(next[index], { done: done })
++        writerCommit(next)
++    }
++
++    function markDone(index) { _setDone(index, true) }
++    function markUnfinished(index) { _setDone(index, false) }
+ 
+     function deleteItem(index) {
+-        if (index >= 0 && index < list.length) {
+-            const gone = list.splice(index, 1)[0]
+-            root.list = list.slice(0)
+-            _persistAll()
+-            Undo.offer(Translation.tr("Removed %1").arg(gone.content ?? ""), () => {
+-                const back = root.list.slice(0)
+-                back.splice(Math.min(index, back.length), 0, gone)
+-                root.list = back
+-                _persistAll()
+-            })
+-        }
++        if (index < 0 || index >= list.length) return
++        const gone = list[index]
++        if (!writerCommit(list.filter((_, i) => i !== index))) return
++        Undo.offer(Translation.tr("Removed %1").arg(gone.content ?? ""), () => {
++            const back = root.list.slice()
++            back.splice(Math.min(index, back.length), 0, WriterRecords.identify(Object.assign({}, gone, { rev: gone.rev + 1 })))
++            writerCommit(back)
++        })
+     }
+ 
+     function clearCompleted() {
+-        const remaining = root.list.filter(item => !item.done)
+-        if (remaining.length === root.list.length)
+-            return
+-        root.list = remaining
+-        _persistAll()
++        const remaining = list.filter(item => !item.done)
++        if (remaining.length !== list.length) writerCommit(remaining)
+     }
+ 
+     function refresh() {
+-        todoFileView.reload()
+-    }
+-
+-    // --- Persistence helpers ---
+-
+-    function _persistAll() {
+-        todoFileView.setText(JSON.stringify(root.list))
+-        if (!root._suppressTxtWrite) {
++        if (!writerReady) todoFileView.reload()
++    }
++
++    function _store(next) {
++        const contents = JSON.stringify(next)
++        if (_stored === contents) return true
++        _writeOk = false
++        todoFileView.setText(contents)
++        if (_writeOk) _stored = contents
++        return _writeOk
++    }
++
++    function writerCommit(next, fromMirror = false) {
++        if (!writerReady || !_store(next)) return false
++        ++_generation
++        list = next
++        if (!fromMirror) _writeTxt()
++        return true
++    }
++
++    function _writeTxt() {
++        // An optional Markdown comment keeps task identity when humans rename,
++        // reorder, or check entries, including tasks with the same description.
++        _lastMirror = list.map(item => `- [${item.done ? 'x' : ' '}] ${item.content ?? ''} <!-- xwriter:${item.id} -->`).join("\n") + "\n"
++        txtFileView.setText(_lastMirror)
++    }
++
++    function _loadRows(rows) {
++        const next = rows.map(row => writerNew(row))
++        Qt.callLater(() => {
++            if (!_store(next)) return
++            list = next
++            writerReady = true
+             _writeTxt()
+-        }
+-    }
+-
+-    function _writeTxt() {
+-        let lines = []
+-        for (let i = 0; i < root.list.length; i++) {
+-            const item = root.list[i]
+-            const checkbox = item.done ? "[x]" : "[ ]"
+-            lines.push("- " + checkbox + " " + (item.content ?? ""))
+-        }
+-        txtFileView.setText(lines.join("\n") + "\n")
++        })
+     }
+ 
+     // --- Text file parsing ---
+@@ -129,7 +131,8 @@
+         const lines = text.split("\n")
+         let tasks = []
+         for (let i = 0; i < lines.length; i++) {
+-            const line = lines[i].trim()
++            const marker = lines[i].match(/\s+<!-- xwriter:([0-9a-f-]+) -->\s*$/)
++            const line = (marker ? lines[i].slice(0, marker.index) : lines[i]).trim()
+             // Skip empty lines and comments
+             if (line.length === 0 || line.startsWith("#")) continue
+ 
+@@ -162,131 +165,84 @@
+             }
+ 
+             if (content.length > 0) {
+-                tasks.push({ "content": content, "done": done })
++                tasks.push({ content: content, done: done, id: marker?.[1] })
+             }
+         }
+         return tasks
+     }
+ 
+-    // --- Startup ---
+-
+-    Component.onCompleted: {
+-        refresh()
+-    }
+-
+-    // --- JSON FileView (canonical backend) ---
++    Component.onCompleted: refresh()
+ 
+     FileView {
+         id: todoFileView
+         path: Qt.resolvedUrl(root.filePath)
+         printErrors: false
++        atomicWrites: true
++        blockWrites: true
++        onSaved: root._writeOk = true
+         onLoaded: {
+-            const fileContents = todoFileView.text()
+             try {
+-                root.list = JSON.parse(fileContents)
++                root._stored = todoFileView.text()
++                const rows = JSON.parse(root._stored)
++                if (!Array.isArray(rows)) throw new Error("Expected a task array")
++                root._loadRows(rows)
+             } catch (e) {
+-                console.log("[Todo] JSON parse error, resetting list:", e)
+-                root.list = []
+-            }
+-            _log("[Todo] JSON loaded,", root.list.length, "tasks")
+-            // Generate txt mirror from loaded JSON, then unlock after settling
+-            root._writeTxt()
+-            startupUnlock.start()
+-        }
+-        onLoadFailed: (error) => {
+-            if (error == FileViewError.FileNotFound) {
+-                console.log("[Todo] JSON not found, creating new file.")
+-                const parentDir = root.filePath.substring(0, root.filePath.lastIndexOf('/'))
+-                Quickshell.execDetached(["mkdir", "-p", parentDir])
+-                root.list = []
+-                // later: stock Quickshell forgets a write started inside its own load signal
+-                Qt.callLater(() => todoFileView.setText(JSON.stringify(root.list)))
+-                root._writeTxt()
+-                startupUnlock.start()
+-            } else {
+-                console.log("[Todo] Error loading JSON:", error)
+-            }
+-        }
+-    }
+-
+-    // --- TXT FileView (write + watch) ---
+-    // setText() for writing; onFileChanged for external edit detection.
+-    // Never call text()/reload() on this — see txtCatProc below.
++                console.warn("[Todo] Invalid task storage; leaving it unchanged:", e)
++            }
++        }
++        onLoadFailed: error => {
++            if (error === FileViewError.FileNotFound) mkdir.running = true
++        }
++    }
++
++    Process {
++        id: mkdir
++        command: ["mkdir", "-p", root.filePath.substring(0, root.filePath.lastIndexOf('/'))]
++        onExited: (code, status) => {
++            if (code === 0) legacyMirror.running = true
++        }
++    }
++
++    Process {
++        id: legacyMirror
++        command: ["cat", root.txtFilePath]
++        stdout: StdioCollector { id: legacyRead }
++        onExited: (code, status) => root._loadRows(code === 0 ? WriterRecords.reconcileTasks([], root._parseTxt(legacyRead.text)) : [])
++    }
+ 
+     FileView {
+         id: txtFileView
+         path: Qt.resolvedUrl(root.txtFilePath)
++        printErrors: false
++        atomicWrites: true
++        blockWrites: true
+         watchChanges: true
+-        printErrors: false
+-        onFileChanged: {
+-            if (!root._startupLock) {
+-                txtDebounce.restart()
+-            }
+-        }
+-        onLoadFailed: (error) => {
+-            if (error == FileViewError.FileNotFound) {
+-                _log("[Todo] txt not found, will be created on next list change")
+-            } else {
+-                console.log("[Todo] Error loading txt:", error)
+-            }
+-        }
+-    }
+-
+-    // --- Startup unlock timer ---
+-
+-    Timer {
+-        id: startupUnlock
+-        interval: 800
+-        repeat: false
+-        onTriggered: {
+-            root._startupLock = false
+-            _log("[Todo] txt sync unlocked")
+-        }
+-    }
+-
+-    // --- Debounce for external txt edits ---
++        onFileChanged: if (root.writerReady) txtDebounce.restart()
++    }
+ 
+     Timer {
+         id: txtDebounce
+-        interval: 300
+-        repeat: false
++        interval: 150
+         onTriggered: {
+-            // Read actual disk content via Process (avoids FileView stale buffer)
++            if (txtCatProc.running) {
++                restart()
++                return
++            }
++            root._readGeneration = root._generation
+             txtCatProc.running = true
+         }
+     }
+ 
+-    // --- Process to read txt from disk (bypasses FileView cache) ---
+-
++    // FileView.setText caches the write buffer; read external changes from disk.
+     Process {
+         id: txtCatProc
+-        running: false
+         command: ["cat", root.txtFilePath]
+-        stdout: StdioCollector {
+-            onStreamFinished: {
+-                const txtContent = text ?? ""
+-                const parsed = root._parseTxt(txtContent)
+-
+-                if (root._listsEqual(root.list, parsed)) return
+-
+-                _log("[Todo] txt changed externally:", parsed.length, "tasks")
+-                root._suppressTxtWrite = true
+-                root.list = parsed
+-                todoFileView.setText(JSON.stringify(root.list))
+-                root._suppressTxtWrite = false
+-            }
+-        }
+-    }
+-
+-    // --- Comparison helper ---
+-
+-    function _listsEqual(a, b) {
+-        if (!a || !b) return false
+-        if (a.length !== b.length) return false
+-        for (let i = 0; i < a.length; i++) {
+-            if ((a[i].content ?? "") !== (b[i].content ?? "")) return false
+-            if (!!a[i].done !== !!b[i].done) return false
+-        }
+-        return true
++        stdout: StdioCollector { id: txtRead }
++        onExited: (code, status) => {
++            if (code !== 0 || root._readGeneration !== root._generation || txtRead.text === root._lastMirror) return
++            const next = WriterRecords.reconcileTasks(root.list, root._parseTxt(txtRead.text))
++            if (next.length !== root.list.length || next.some((row, i) => row !== root.list[i]))
++                root.writerCommit(next, true)
++        }
+     }
+ }
+--- a/services/Events.qml
++++ b/services/Events.qml
+@@ -4,6 +4,7 @@
+ import QtQuick
+ import Quickshell
+ import Quickshell.Io
++import "../ryokuPort/WriterRecords.js" as WriterRecords
+ 
+ Singleton {
+     id: root
+@@ -21,57 +22,59 @@
+     signal eventUpdated(var event)
+     signal eventTriggered(var event)
+ 
+-    Component.onCompleted: {
+-        loadFromFile()
+-        checkTimer.start()
+-    }
++    property bool writerReady: false
++    property string _stored: ""
++
++    Component.onCompleted: loadFromFile()
+ 
+     FileView {
+         id: eventsFileView
+         path: Qt.resolvedUrl(root.filePath)
+-        watchChanges: true
+-        // no events yet is the usual first state, handled in onLoadFailed: not a warning
+         printErrors: false
+         onLoaded: {
+-            const fileContents = eventsFileView.text()
+-            if (!fileContents || fileContents.trim() === "") {
+-                root.list = []
+-                root.nextId = 1
+-                return
+-            }
+             try {
+-                const data = JSON.parse(fileContents)
+-                root.list = data.events || []
+-                root.nextId = data.nextId || 1
+-                _log("[Events] Loaded", root.list.length, "events")
++                root._stored = eventsFileView.text()
++                const data = root._stored.trim() ? JSON.parse(root._stored) : { events: [], nextId: 1 }
++                if (!Array.isArray(data.events)) throw new Error("Expected an event array")
++                const rows = data.events.map(row => WriterRecords.identify(row, true))
++                const cursor = rows.reduce((next, row) => Math.max(next, row.id + 1), data.nextId || 1)
++                Qt.callLater(() => {
++                    if (!root._store(rows, cursor)) return
++                    root.nextId = cursor
++                    root.list = rows
++                    root.writerReady = true
++                })
+             } catch (e) {
+-                console.warn("[Events] Failed to parse file:", e)
+-                root.list = []
+-                root.nextId = 1
+-            }
+-        }
+-        onLoadFailed: (error) => {
+-            if (error === FileViewError.FileNotFound) {
+-                console.log("[Events] File not found, creating new file.")
+-                const parentDir = root.filePath.substring(0, root.filePath.lastIndexOf('/'))
+-                Quickshell.execDetached(["mkdir", "-p", parentDir])
+-                root.list = []
+-                root.nextId = 1
+-                // later: stock Quickshell forgets a write started inside its own load signal
+-                Qt.callLater(root.saveToFile)
+-            } else {
+-                console.log("[Events] Error loading file:", error)
+-                root.list = []
+-                root.nextId = 1
+-            }
+-        }
+-    }
+-
+-    // Check for due events every minute
++                console.warn("[Events] Invalid event storage; leaving it unchanged:", e)
++            }
++        }
++        onLoadFailed: error => {
++            if (error === FileViewError.FileNotFound) mkdir.running = true
++        }
++    }
++
++    FileView {
++        id: eventsWriter
++        path: Qt.resolvedUrl(root.filePath)
++        preload: false
++        blockAllReads: true
++        atomicWrites: true
++        blockWrites: true
++    }
++
++    Process {
++        id: mkdir
++        command: ["mkdir", "-p", root.filePath.substring(0, root.filePath.lastIndexOf('/'))]
++        onExited: (code, status) => {
++            if (code === 0 && root._store([], 1)) root.writerReady = true
++        }
++    }
++
++    // Keep the sidebar's normal one-minute scheduler; reconcile missed due
++    // events on startup and re-evaluate immediately after a local edit.
+     Timer {
+-        id: checkTimer
+-        interval: 60000 // 1 minute
+-        running: false
++        interval: 60000
++        running: root.writerReady
+         repeat: true
+         onTriggered: root.checkDueEvents()
+     }
+@@ -79,125 +82,111 @@
+     signal reminderTriggered(var event, int minutesBefore)
+ 
+-    function checkDueEvents() {
++    function checkDueEvents(nowMs) {
+-        const now = new Date()
+-        const currentTime = now.getTime()
+-        let needsSave = false
+-        
+-        for (let i = 0; i < root.list.length; i++) {
+-            const event = root.list[i]
+-            if (!event.dateTime) continue
+-            
+-            const eventTime = new Date(event.dateTime).getTime()
+-            const reminderMinutes = event.reminderMinutes ?? 0
+-            const reminderTime = eventTime - (reminderMinutes * 60 * 1000)
+-            
+-            // Check for reminder notification (before event)
+-            if (reminderMinutes > 0 && !event.reminderNotified && currentTime >= reminderTime && currentTime < eventTime) {
+-                root.list[i].reminderNotified = true
+-                root.reminderTriggered(event, reminderMinutes)
+-                needsSave = true
+-            }
+-            
+-            // Check for event time notification
+-            if (!event.notified && currentTime >= eventTime) {
+-                root.list[i].notified = true
+-                root.eventTriggered(event)
+-                needsSave = true
+-                
+-                // Handle recurrence - create next occurrence
+-                if (event.recurrence && event.recurrence !== "none") {
+-                    root.createNextRecurrence(event)
++        if (!writerReady) return
++        const now = Number.isFinite(nowMs) ? nowMs : Date.now()
++        let next
++        const delivery = []
++        const recurrences = []
++        let cursor = nextId
++        for (let i = 0; i < list.length; ++i) {
++            const event = list[i]
++            const due = Date.parse(event.dateTime)
++            if (!Number.isFinite(due)) continue
++            const minutes = event.reminderMinutes ?? 0
++            const atTime = !event.notified && now >= due
++            const advance = minutes > 0 && !event.notified && !event.reminderNotified && now >= due - minutes * 60000 && now < due
++            if (!atTime && !advance) continue
++            if (!next) next = list.slice()
++            next[i] = atTime ? Object.assign({}, event, { notified: true }) : Object.assign({}, event, { reminderNotified: true })
++            delivery.push({ event: next[i], atTime, minutes })
++            if (atTime) {
++                const nextDate = nextRecurrenceDate(event, now)
++                if (nextDate) {
++                    const following = writerNew(Object.assign({}, event, {
++                        id: cursor++, dateTime: nextDate, rev: 1, notified: false, reminderNotified: false,
++                        createdAt: new Date(now).toISOString()
++                    }))
++                    recurrences.push(following)
++                    next.push(following)
+                 }
+             }
+         }
+-        
+-        if (needsSave) root.saveToFile()
+-    }
+-
+-    function createNextRecurrence(event) {
+-        const eventDate = new Date(event.dateTime)
+-        let nextDate = new Date(eventDate)
+-        
+-        switch (event.recurrence) {
+-            case "daily":
+-                nextDate.setDate(nextDate.getDate() + 1)
+-                break
+-            case "weekly":
+-                nextDate.setDate(nextDate.getDate() + 7)
+-                break
+-            case "monthly":
+-                nextDate.setMonth(nextDate.getMonth() + 1)
+-                break
+-            case "yearly":
+-                nextDate.setFullYear(nextDate.getFullYear() + 1)
+-                break
+-            default:
+-                return
+-        }
+-        
+-        // Create recurring event
+-        root.addEvent(
+-            event.title,
+-            event.description,
+-            nextDate.toISOString(),
+-            event.category,
+-            event.priority,
+-            event.reminderMinutes,
+-            event.recurrence
+-        )
+-    }
+-
+-    function addEvent(title, description, dateTime, category, priority, reminderMinutes, recurrence) {
+-        const event = {
+-            id: root.nextId++,
+-            title: title || "",
+-            description: description || "",
+-            dateTime: dateTime || new Date().toISOString(),
+-            category: category || "general", // general, birthday, meeting, deadline, reminder
+-            priority: priority || "normal", // low, normal, high
+-            reminderMinutes: reminderMinutes ?? 15, // 0, 5, 15, 30, 60, 1440
+-            recurrence: recurrence || "none", // none, daily, weekly, monthly, yearly
+-            notified: false,
+-            reminderNotified: false,
+-            createdAt: new Date().toISOString()
+-        }
+-        
+-        root.list.push(event)
+-        root.list = root.list // Trigger binding update
+-        root.eventAdded(event)
+-        root.saveToFile()
+-        return event
++        if (!next || !_store(next, cursor)) return
++        nextId = cursor
++        list = next
++        for (const following of recurrences) eventAdded(following)
++        // Mark first so a normal shell restart never replays a delivered alert.
++        for (const entry of delivery) {
++            if (entry.atTime) eventTriggered(entry.event)
++            else reminderTriggered(entry.event, entry.minutes)
++        }
++    }
++
++    function nextRecurrenceDate(event, now) {
++        const nextDate = new Date(event.dateTime)
++        do {
++            switch (event.recurrence) {
++            case "daily": nextDate.setDate(nextDate.getDate() + 1); break
++            case "weekly": nextDate.setDate(nextDate.getDate() + 7); break
++            case "monthly": nextDate.setMonth(nextDate.getMonth() + 1); break
++            case "yearly": nextDate.setFullYear(nextDate.getFullYear() + 1); break
++            default: return ""
++            }
++        } while (nextDate.getTime() <= now)
++        return Number.isFinite(nextDate.getTime()) ? nextDate.toISOString() : ""
++    }
++
++    function writerNew(fields) {
++        return WriterRecords.identify(Object.assign({
++            id: nextId, title: "", description: "", dateTime: new Date().toISOString(),
++            category: "general", priority: "normal", reminderMinutes: 15,
++            recurrence: "none", document: "", task: "", notified: false,
++            reminderNotified: false, createdAt: new Date().toISOString()
++        }, fields), true)
++    }
++
++    function writerCommit(next, action, item) {
++        const cursor = action === "create" ? nextId + 1 : nextId
++        if (!writerReady || !_store(next, cursor)) return false
++        nextId = cursor
++        list = next
++        if (action === "create") eventAdded(item)
++        else if (action === "delete") eventRemoved(item.id)
++        else eventUpdated(item)
++        Qt.callLater(checkDueEvents)
++        return true
++    }
++
++    function addEvent(title, description, dateTime, category, priority, reminderMinutes, recurrence, document, task) {
++        const event = writerNew({
++            title: title || "", description: description || "", dateTime: dateTime || new Date().toISOString(),
++            category: category || "general", priority: priority || "normal", reminderMinutes: reminderMinutes ?? 15,
++            recurrence: recurrence || "none", document: document || "", task: task || ""
++        })
++        return writerCommit([...list, event], "create", event) ? event : null
+     }
+ 
+     function removeEvent(id) {
+-        const index = root.list.findIndex(e => e.id === id)
+-        if (index !== -1) {
+-            const gone = root.list.splice(index, 1)[0]
+-            root.list = root.list
+-            root.eventRemoved(id)
+-            root.saveToFile()
+-            Undo.offer(Translation.tr("Removed %1").arg(gone.title), () => {
+-                if (root.list.some(e => e.id === gone.id)) return
+-                root.list.splice(Math.min(index, root.list.length), 0, gone)
+-                root.list = root.list
+-                root.eventAdded(gone)
+-                root.saveToFile()
+-            })
+-            return true
+-        }
+-        return false
++        const gone = list.find(event => event.id === id)
++        if (!gone || !writerCommit(list.filter(event => event.id !== id), "delete", gone)) return false
++        Undo.offer(Translation.tr("Removed %1").arg(gone.title), () => {
++            if (list.some(event => event.id === id)) return
++            const restored = Object.assign({}, gone, { rev: gone.rev + 1 })
++            if (_store([...list, restored], nextId)) {
++                list = [...list, restored]
++                eventAdded(restored)
++                Qt.callLater(checkDueEvents)
++            }
++        })
++        return true
+     }
+ 
+     function updateEvent(id, updates) {
+-        const index = root.list.findIndex(e => e.id === id)
+-        if (index !== -1) {
+-            root.list[index] = Object.assign({}, root.list[index], updates)
+-            root.list = root.list
+-            root.eventUpdated(root.list[index])
+-            root.saveToFile()
+-            return true
+-        }
+-        return false
++        const index = list.findIndex(e => e.id === id)
++        if (index < 0) return false
++        const next = list.slice()
++        next[index] = WriterRecords.reviseEvent(next[index], updates)
++        return writerCommit(next, "update", next[index])
+     }
+ 
+     function getEventsForDate(date) {
+@@ -239,16 +228,20 @@
+         return root.updateEvent(id, { notified: true })
+     }
+ 
+-    function saveToFile() {
+-        const data = {
+-            nextId: root.nextId,
+-            events: root.list
+-        }
+-        eventsFileView.setText(JSON.stringify(data, null, 2))
++    function _store(rows, cursor) {
++        const contents = JSON.stringify({ nextId: cursor, events: rows }, null, 2)
++        if (_stored === contents) return true
++        eventsWriter.setText(contents)
++        // FileView can retain an unsuccessful write in its cache. Confirm
++        // the atomic replacement on disk before advancing delivery state.
++        eventsWriter.reload()
++        const saved = eventsWriter.text() === contents
++        if (saved) _stored = contents
++        return saved
+     }
+ 
+     function loadFromFile() {
+-        eventsFileView.reload()
++        if (!writerReady) eventsFileView.reload()
+     }
+ 
+     function getCategoryIcon(category) {

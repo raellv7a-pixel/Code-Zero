@@ -242,6 +242,18 @@ def apply(payload, patch):
     # Keep the existing result presentation, prefixes and actions, but put only
     # their content inside the Dock: no Spotlight field, shadow or island origin.
     patch("palette/IrisPalette.qml", [
+        ("""                                                            sourceComponent: SmartAppIcon {
+                                                                icon: result.modelData?.iconName ?? "application-x-executable"
+                                                                fallback: "application-x-executable"
+                                                                iconSize: lead.size
+                                                            }""", """                                                            sourceComponent: IrisAppMenuIcon {
+                                                                desktopId: result.modelData?.id ?? ""
+                                                                fallback: SmartAppIcon {
+                                                                    icon: result.modelData?.iconName ?? "application-x-executable"
+                                                                    fallback: "application-x-executable"
+                                                                    iconSize: lead.size
+                                                                }
+                                                            }"""),
         ("    property var screen: null\n", '''    property var screen: null
     property bool embedded: false
     property bool hostActive: false
@@ -290,7 +302,7 @@ def apply(payload, patch):
         ("visible: root.browsing && (root.suggestions.length > 0 || hints.visible)", "visible: !root.embedded && root.browsing && (root.suggestions.length > 0 || hints.visible)"),
         ("visible: !root.browsing\n", "visible: root.embedded ? LauncherSearch.query.length > 0 : !root.browsing\n"),
         ("visible: root.visibleResults.length === 0", "visible: root.settled === LauncherSearch.query && root.visibleResults.length === 0"),
-    ], port_import=False)
+    ])
 
     patch("services/deferred/LauncherSearch.qml", [
         ("            const entry = appEntries[i]\n", "            const entry = appEntries[i]\n            if (IrisAppMenuStore.isHidden(String(entry?.id ?? \"\"))) continue\n"),

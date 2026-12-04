@@ -1,0 +1,9 @@
+X Writer e identidade Liquid nos aplicativos
+
+• X Writer é opcional. Selecione-o no Prism para instalar o editor de texto, com biblioteca, formatação, histórico e acesso às notas, tarefas e lembretes da Shell. O editor padrão do sistema não muda.
+• X IA e X Music são atualizados apenas onde já estiverem instalados. Os nomes agora aparecem sem hífen, e a marca segue ao vivo a cor de destaque e o vidro da Style X.
+• O menu de aplicativos e o Spotlight também acompanham o tema. Launchers externos usam a variante Ice.
+
+Depois da atualização, reinicie apenas a Shell para carregar a integração. Feche e reabra o X Music. Termine os trabalhos ativos antes de reiniciar o serviço do X IA (systemctl --user try-restart ryoku-rashin.service).
+
+As instruções de materialização da base anterior continuam disponíveis para quem pulou versões. Revise divergências antes de aplicar arquivos da base; preserve atalhos e regras pessoais.

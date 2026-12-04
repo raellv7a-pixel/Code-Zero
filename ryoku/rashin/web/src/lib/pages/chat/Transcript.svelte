@@ -97,7 +97,7 @@
         {#if lane === "ryoku"}
           <NeedleFace {seed} size={72} mood={banner.state === "dead" ? "sleeping" : "idle"} label="The Needle" />
           <p>What are we working on today?</p>
-          <span class="empty-copy">Ask the Needle about your machine or pick up a task here in X-IA.</span>
+          <span class="empty-copy">Ask the Needle about your machine or pick up a task here in X IA.</span>
           <div class="suggestions" aria-label="Suggested prompts">
             <button type="button" onclick={() => onsuggest("What is using the most memory?")}>What is using the most memory?</button>
             <button type="button" onclick={() => onsuggest("Explain my keybinds")}>Explain my keybinds</button>

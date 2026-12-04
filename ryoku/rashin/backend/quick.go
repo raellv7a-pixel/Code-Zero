@@ -107,7 +107,7 @@ func resolveQuickTarget(cfg Config) (quickTarget, error) {
 		return target, quickGatewayError(err)
 	}
 	if !routing.Routable {
-		return target, errors.New("Prowl has no provider connected; open Prowl > Providers in X-IA")
+		return target, errors.New("Prowl has no provider connected; open Prowl > Providers in X IA")
 	}
 	if routes, err := quickRoutes(ctx); err == nil {
 		for _, candidate := range routes {
@@ -493,7 +493,7 @@ func quickRound(ctx context.Context, t quickTarget, msgs []chatMessage, tools []
 		}
 		if json.Unmarshal([]byte(msg), &envelope) == nil {
 			if envelope.Error.Code == "not_routable" || envelope.Error.Code == "no_available_model" {
-				return "", nil, "", errors.New("Prowl has no provider connected; open Prowl > Providers in X-IA")
+				return "", nil, "", errors.New("Prowl has no provider connected; open Prowl > Providers in X IA")
 			}
 			if envelope.Error.Message != "" {
 				return "", nil, "", errors.New(envelope.Error.Message)

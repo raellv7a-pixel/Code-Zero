@@ -206,7 +206,7 @@ class SignedReleaseTest(unittest.TestCase):
         self.assertEqual(result["digest"], update.sha256(migration))
         self.assertTrue(result["pilotPending"])
         self.assertTrue(result["shellDaemonPending"])
-        self.assertEqual(result["apps"], ["X-IA"])
+        self.assertEqual(result["apps"], ["X IA"])
         installed.update({update.PACKAGE: final["version"], update.SHELL: update.MIGRATION_SHELL,
                           "ryoku-rashin": self.apps["ryoku-rashin"]["version"]})
         result, requests = self.run_check(installed, pages=[[self.published_row(final, migration)]],

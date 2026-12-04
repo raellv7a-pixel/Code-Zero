@@ -46,7 +46,7 @@
   {:else if !daemon?.installed}
     <Empty title="Prowl is not installed" body="Install Prowl to index code and measure how much cited answers save." icon="search" />
   {:else if !daemon.running}
-    <Empty title="Prowl is not running" body={daemon.error || "Start the X-IA service to bring up Prowl's gateway, then reload this sheet."} icon="search" />
+    <Empty title="Prowl is not running" body={daemon.error || "Start the X IA service to bring up Prowl's gateway, then reload this sheet."} icon="search" />
   {:else if !status}
     <Empty title="No live index yet" body={`Add ${repoName(daemon.repo) || "this repository"} under Prowl > Projects to build its index.`} icon="search" />
   {:else}

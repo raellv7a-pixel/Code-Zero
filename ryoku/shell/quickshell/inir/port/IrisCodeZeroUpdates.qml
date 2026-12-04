@@ -130,7 +130,7 @@ Singleton {
             return restart + (appsApplied ? instruction + "\n" + Translation.tr("See the release notes to restart updated apps.") : instruction);
         }
         if (appliedVersion) return Translation.tr("Style-X %1 was installed. Restart the shell to use it.").arg(appliedVersion);
-        if (appsApplied) return Translation.tr("Apps updated. Reopen X-Music and restart the X-IA service before reopening X-IA.");
+        if (appsApplied) return Translation.tr("Apps updated. Reopen X Music and restart the X IA service before reopening X IA.");
         if (installError) return installError;
         if (checkError) return checkError;
         if (!helperPresent) return Translation.tr("The Style-X update helper is not installed.");

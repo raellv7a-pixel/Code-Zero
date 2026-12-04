@@ -47,6 +47,7 @@ export interface Wallpaper {
 interface ThemeAnswer {
   roles?: Record<string, string>;
   appearance?: Appearance | null;
+  material?: { glass?: boolean } | null;
   reduceMotion?: boolean;
   wallpaper?: Partial<Wallpaper>;
 }
@@ -99,6 +100,7 @@ function applyTheme(root: HTMLElement, roles: ThemeAnswer["roles"], appearance: 
 class ThemeStore {
   light = $state(false);
   reduceMotion = $state(false);
+  glass = $state(false);
   wallpaper = $state<Wallpaper | null>(null);
   private lastTheme = "";
   private timer: number | null = null;
@@ -123,6 +125,7 @@ class ThemeStore {
         this.lastTheme = signature;
       }
       this.reduceMotion = t.reduceMotion === true;
+      this.glass = t.material?.glass === true;
       root.classList.toggle("reduce-motion", this.reduceMotion);
       const w = t.wallpaper;
       const next: Wallpaper | null = w?.available ? { available: true, kind: w.kind ?? "image", rev: w.rev ?? "" } : null;

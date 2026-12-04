@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=X Writer
+GenericName=Text Editor
+GenericName[pt_BR]=Editor de textos
+Comment=Write and organize text documents
+Comment[pt_BR]=Escreva e organize documentos de texto
+Exec=xwriter -- %f
+Icon=dev.codezero.XWriter
+Terminal=false
+StartupNotify=true
+Categories=Qt;Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/html;
+Keywords=writing;notes;markdown;
+Keywords[pt_BR]=escrita;notas;markdown;

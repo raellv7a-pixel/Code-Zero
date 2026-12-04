@@ -91,7 +91,7 @@ var chapters = [
         pages: [
             { id: "spotlight", name: "Spotlight", subtitle: "Find apps and files, use the clipboard and run quick actions." },
             { id: "sources", name: "Sources", subtitle: "Choose where Style-X gets forecasts and events, and how often it refreshes system readings." },
-            { id: "rashin", name: "X-IA", subtitle: "Manage the local vault, the X-IA service and agent integrations.", tint: "blue" },
+            { id: "rashin", name: "X IA", subtitle: "Manage the local vault, the X IA service and agent integrations.", tint: "blue" },
             { id: "fastfetch", name: "Fastfetch", subtitle: "Personalize the emblem and system details shown in your terminal.", tint: "teal" },
             { id: "addons", name: "Code-Zero Add-ons", subtitle: "Browse and manage Ryostore plugins and bundles.", tint: "violet" },
             { id: "system", name: "Community Hub", subtitle: "Explore widgets, themes and web apps shared by the community." }

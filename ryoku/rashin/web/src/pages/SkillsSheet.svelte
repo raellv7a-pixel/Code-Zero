@@ -75,7 +75,7 @@
       else hermes = null;
       if (harnessResult.status === "fulfilled") harnesses = harnessResult.value;
       else harnesses = [];
-      if (!hermes && !harnesses.length) error = "The skills ledger is out of reach. Start the X-IA service, then refresh.";
+      if (!hermes && !harnesses.length) error = "The skills ledger is out of reach. Start the X IA service, then refresh.";
       const available = tabs;
       if (!available.some((tab) => tab.value === active)) active = available[0]?.value || "hermes";
     } catch (cause) {

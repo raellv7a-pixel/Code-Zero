@@ -27,7 +27,7 @@
 </script>
 
 {#if error && !about}
-  <Empty title="About data is unavailable" body="Start the X-IA service, then return here for build and path details." />
+  <Empty title="About data is unavailable" body="Start the X IA service, then return here for build and path details." />
 {:else if about}
   <div class="about-grid">
     <Card class="intro">
@@ -35,8 +35,8 @@
         <span class="seal" aria-hidden="true">X</span>
         <div>
           <span class="t-label">Style-X / AI workspace</span>
-          <h2>X-IA keeps your machine and agents in one workspace.</h2>
-          <p>The vault gives agents a maintained map of your machine, and the resident session shares its history with this workspace. X-IA follows the active Style-X theme.</p>
+          <h2>X IA keeps your machine and agents in one workspace.</h2>
+          <p>The vault gives agents a maintained map of your machine, and the resident session shares its history with this workspace. X IA follows the active Style-X theme.</p>
         </div>
       </div>
       <div class="build">

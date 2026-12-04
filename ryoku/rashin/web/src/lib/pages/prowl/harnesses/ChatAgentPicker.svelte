@@ -48,7 +48,7 @@
   }
 </script>
 
-<Card title="X-IA agent harness" gloss="作業" lead="Choose which ACP harness powers Agent and Chat. This does not change Prowl routing or the model you picked.">
+<Card title="X IA agent harness" gloss="作業" lead="Choose which ACP harness powers Agent and Chat. This does not change Prowl routing or the model you picked.">
   {#if error}
     <Empty title="Chat agents are unavailable" body={error} />
   {:else if agents.length === 0}

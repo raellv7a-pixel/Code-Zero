@@ -3,6 +3,7 @@
   import { router, SHEETS } from "./router.svelte";
   import { chat, ryoku } from "$lib/chat/store.svelte";
   import { machine } from "$lib/state/machine.svelte";
+  import { theme } from "$lib/state/theme.svelte";
   import NeedleFace from "$lib/fx/NeedleFace.svelte";
   import Lamp from "$lib/ui/Lamp.svelte";
   import Tooltip from "$lib/ui/Tooltip.svelte";
@@ -28,11 +29,11 @@
 
 <header class="chrome">
   <div class="masthead">
-    <a class="brand" href="#/overview" aria-label="X-IA overview">
-      <span class="seal" aria-hidden="true">X</span>
+    <a class="brand" href="#/overview" aria-label="X IA overview">
+      <span class="seal" class:liquid={theme.glass} aria-hidden="true"></span>
       <span class="brand-copy">
         <span class="t-label">Style-X / AI workspace</span>
-        <span class="wordmark">X-IA</span>
+        <span class="wordmark">X IA</span>
       </span>
     </a>
 
@@ -42,7 +43,7 @@
         <span class="needle-word">{presence}</span>
       </a>
       <span class="lamps" aria-label="Services">
-        <Tooltip text="X-IA service"><Lamp state={machine.online ? "ok" : "bad"} /></Tooltip>
+        <Tooltip text="X IA service"><Lamp state={machine.online ? "ok" : "bad"} /></Tooltip>
         <Tooltip text="Hermes agent"><Lamp state={hermesOk} /></Tooltip>
         <Tooltip text="Prowl gateway"><Lamp state={prowlOk ? "ok" : "idle"} /></Tooltip>
       </span>
@@ -77,17 +78,23 @@
   }
   .brand { display: flex; align-items: center; min-width: 0; gap: var(--s3); }
   .seal {
-    display: grid;
-    place-items: center;
+    position: relative;
     width: var(--row-h);
     aspect-ratio: 1;
     flex: none;
-    border-radius: var(--radius);
-    background: var(--sun);
-    color: var(--on-sun);
-    font-family: var(--display);
-    font-weight: 700;
-    font-size: var(--f-value);
+    color: var(--sun);
+  }
+  .seal::before, .seal.liquid::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .seal::before {
+    background-color: currentColor;
+    mask: url("$brand/x-liquid/x-mark.svg") center / contain no-repeat;
+  }
+  .seal.liquid::after {
+    background: url("$brand/x-liquid/x-glass.svg") center / contain no-repeat;
   }
   .brand-copy { display: grid; gap: var(--s1); }
   .brand-copy .t-label { line-height: 1.1; color: var(--ink-dim); }

@@ -11,6 +11,7 @@ Singleton {
     readonly property var snapshot: root.decode(source.text())
     readonly property bool active: !!root.snapshot
     readonly property var appearance: root.active ? root.snapshot.appearance : ({})
+    readonly property bool glass: root.snapshot?.glass === true
 
     function decode(text: string): var {
         if (!text) return null;
@@ -27,7 +28,8 @@ Singleton {
                 if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) return null;
                 roles[key] = color;
             }
-            return { roles: roles, appearance: value.appearance, reduceMotion: value.reduceMotion === true };
+            return { roles: roles, appearance: value.appearance, reduceMotion: value.reduceMotion === true,
+                glass: value.material?.glass === true };
         } catch (_) {
             return null;
         }

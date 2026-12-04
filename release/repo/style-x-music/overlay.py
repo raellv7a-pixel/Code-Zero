@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Apply Code-Zero's X-Music presentation to a staging root of Ryotunes v1.2.7."""
+"""Apply Code-Zero's X Music presentation to a staging root of Ryotunes v1.2.7."""
 
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 
@@ -23,9 +24,10 @@ def overlay(root):
         for replacement in replacements:
             replace(client / file, *replacement)
 
-    qml("qmldir", ("App 1.0 App.qml", "singleton StyleXTheme 1.0 StyleXTheme.qml\nApp 1.0 App.qml"))
+    qml("qmldir", ("App 1.0 App.qml",
+                   "singleton StyleXTheme 1.0 StyleXTheme.qml\nXLiquidIcon 1.0 XLiquidIcon.qml\nApp 1.0 App.qml"))
     qml("Daemon.qml",
-        ("ryotunesd is not connected", "X-Music’s playback service is not connected", 3))
+        ("ryotunesd is not connected", "X Music’s playback service is not connected", 3))
     qml("Skin.qml",
         ("        if (root.unpinned) {\n            return { paper: Tokens.paper",
          "        if (StyleXTheme.active || root.unpinned) {\n            return { paper: Tokens.paper"),
@@ -96,11 +98,11 @@ def overlay(root):
         ('hero: Math.round(44 * root.uiScale)', 'hero: Math.round(44 * root.fontScale)'),
         ("!Tokens.reduceMotion && !root.powerSaver", "!root.reduceMotion && !root.powerSaver"),
         ("        var policy = Skin.accent;", "        if (StyleXTheme.active) return Tokens.sun;\n        var policy = Skin.accent;"))
-    qml("lib/playback.js", ("and Ryotunes will connect", "and X-Music will connect"),
-        ("Ryotunes picks the session up automatically", "X-Music picks the session up automatically"))
+    qml("lib/playback.js", ("and Ryotunes will connect", "and X Music will connect"),
+        ("Ryotunes picks the session up automatically", "X Music picks the session up automatically"))
 
     qml("shell.qml",
-        ('title: shellRoot.devTitle || "Ryotunes"', 'title: shellRoot.devTitle || "X-Music"'),
+        ('title: shellRoot.devTitle || "Ryotunes"', 'title: shellRoot.devTitle || "X Music"'),
         ('        color: Tokens.paper\n', '        color: StyleXTheme.role("background", Tokens.paper)\n'))
     qml("App.qml",
         ("        id: frame\n        anchors.fill: parent\n        spacing: 0",
@@ -118,10 +120,20 @@ def overlay(root):
     border.color: Style.outline
     Hairline { visible: !StyleXTheme.active; anchors.bottom: parent.bottom; width: parent.width; height: 1 }'''),
         ("    color: Tokens.paper\n", '    color: StyleXTheme.role("surfaceContainerLow", Tokens.paper)\n'),
+        ("        // --- rail toggle + history",
+         '''        XLiquidIcon {
+            visible: !root.sidebarOpen
+            Layout.preferredWidth: Style.sp(7)
+            Layout.preferredHeight: Layout.preferredWidth
+            accent: Style.accent
+            liquid: StyleXTheme.glass
+        }
+
+        // --- rail toggle + history'''),
         ("        Item { Layout.fillWidth: true }\n\n        // --- provider switch",
          '''        Text {
             visible: !root.sidebarOpen && root.width > Style.sp(280)
-            text: "X-Music"
+            text: "X Music"
             color: Style.accent
             font.family: Style.fontDisplay
             font.pixelSize: Style.fs.md
@@ -160,16 +172,17 @@ def overlay(root):
                             font.family: Tokens.jp
                             font.pixelSize: Style.fs.xl
                         }''',
-         '''                        color: StyleXTheme.role("primary", Tokens.paperLift)
+         '''                        color: StyleXTheme.role("surfaceContainerLow", Tokens.paperLift)
                         border.width: 1
                         border.color: StyleXTheme.role("outlineVariant", Tokens.lineSoft)
-                        Icon {
+                        XLiquidIcon {
                             anchors.centerIn: parent
-                            name: "music"
-                            color: StyleXTheme.role("onPrimary", Tokens.ink)
-                            size: Style.fs.xl
+                            width: Style.sp(8)
+                            height: width
+                            accent: Style.accent
+                            liquid: StyleXTheme.glass
                         }'''),
-        ('text: "RYOTUNES"', 'text: "X-Music"'),
+        ('text: "RYOTUNES"', 'text: "X Music"'),
         ('text: "RYOKU // MUSIC"', 'text: "STYLE-X // MUSIC"', 2))
     qml("chrome/RightPanel.qml",
         ("color: Qt.rgba(Tokens.paper.r, Tokens.paper.g, Tokens.paper.b, 0.9)",
@@ -208,34 +221,35 @@ def overlay(root):
         ("color: root.mix(Tokens.paper, Style.accent, 0.03)",
          'color: StyleXTheme.role("surfaceContainer", root.mix(Tokens.paper, Style.accent, 0.03))'),
         ("Tokens.durDefaultEffects", "StyleXTheme.active ? Style.motion.slow : Tokens.durDefaultEffects"),
-        ("Ryotunes is ready", "X-Music is ready", 2),
-        ("力 RYOTUNES", "X-Music"), ("Open full Ryotunes", "Open X-Music"))
+        ("Ryotunes is ready", "X Music is ready", 2),
+        ("力 RYOTUNES", "X Music"), ("Open full Ryotunes", "Open X Music"))
     qml("pages/HomePage.qml",
         ('Text { text: "力"; color: Tokens.ink; font.family: Tokens.jp; font.pixelSize: Style.fs.sm }',
          'Icon { name: "music"; color: Style.accent; size: Style.fs.sm }'),
-        ('text: "HOME / LISTEN"', 'text: "X-Music / Home"'))
-    qml("pages/DiagnosticsPage.qml", ("Everything Ryotunes and its background service", "Everything X-Music and its background service"))
-    qml("pages/DownloadSettings.qml", ("Reconnect to Ryotunes", "Reconnect to X-Music"))
-    qml("pages/DownloadsPage.qml", ("Ryotunes", "X-Music", 2), ("!Tokens.reduceMotion", "!Style.reduceMotion", 2))
+        ('text: "HOME / LISTEN"', 'text: "X Music / Home"'))
+    qml("pages/DiagnosticsPage.qml", ("Everything Ryotunes and its background service", "Everything X Music and its background service"))
+    qml("pages/DownloadSettings.qml", ("Reconnect to Ryotunes", "Reconnect to X Music"))
+    qml("pages/DownloadsPage.qml", ("Ryotunes", "X Music", 2), ("!Tokens.reduceMotion", "!Style.reduceMotion", 2))
     qml("pages/SettingsPage.qml",
-        ('text: "力 // SETTINGS"', 'text: "X-Music"'),
+        ('text: "力 // SETTINGS"', 'text: "X Music"'),
         ('text: "RYOTUNES // 設定"', 'text: "STYLE-X // SETTINGS"'),
         ('text: "The palette, type, motion and decor Ryotunes wears. System follows your Ryoku desktop; install more from RyoStore, or drop a folder in ~/.config/ryotunes/skins to add your own."',
          '''text: StyleXTheme.active
-                                ? "X-Music is following the active Style-X theme. The selected skin is used when Style-X is not running."
-                                : "Choose the X-Music palette, type, motion and decor. System follows the desktop. Install more from RyoStore or add your own to ~/.config/ryotunes/skins."'''),
+                                ? "X Music is following the active Style-X theme. The selected skin is used when Style-X is not running."
+                                : "Choose the X Music palette, type, motion and decor. System follows the desktop. Install more from RyoStore or add your own to ~/.config/ryotunes/skins."'''),
         ('text: "Follow the desktop automatically, or pin Ryotunes to the skin\'s light or dark mode."',
          'text: "Follow the desktop automatically, or pin the fallback skin to its light or dark mode."'),
         ("color: Tokens.paperLift", "color: Style.field", 4),
         ("activeFocus ? Tokens.lineStrong : Tokens.line", "activeFocus ? Style.focusLine : Style.outline", 3),
-        ("Launch Ryotunes automatically", "Launch X-Music automatically"),
-        ("every Ryotunes client", "every X-Music client"),
-        ("Folders Ryotunes watches", "Folders X-Music watches"),
-        ('"Ryotunes Queue"', '"X-Music Queue"'),
-        ("Choose a Ryotunes playlist file", "Choose an X-Music playlist file"),
+        ("Launch Ryotunes automatically", "Launch X Music automatically"),
+        ("every Ryotunes client", "every X Music client"),
+        ('"Ryotunes"', '"X Music"', 7),
+        ("Folders Ryotunes watches", "Folders X Music watches"),
+        ('"Ryotunes Queue"', '"X Music Queue"'),
+        ("Choose a Ryotunes playlist file", "Choose an X Music playlist file"),
         (". Ryotunes checks GitHub only when you ask — nothing runs in the background.",
          ". Upstream updates are checked only when you ask. Installing one replaces this Style-X build."),
-        ("Keep Ryotunes open", "Keep X-Music open"),
+        ("Keep Ryotunes open", "Keep X Music open"),
         ('return "Ryotunes " + page.installedVersion + " installed — restarting Ryotunes to finish.',
          'return "Version " + page.installedVersion + " installed — restarting the client to finish.'),
         ('return "Ryotunes " + info.latestVersion + " is already installed. Restart Ryotunes to start using it."',
@@ -243,26 +257,34 @@ def overlay(root):
         ("A focused Ryoku desktop music instrument:", "The Style-X music player:"),
         ("Ryotunes is built by two developers. Open their GitHub profiles:", "Meet the upstream music player developers:"),
         ("Ryotunes is a fork of LiMusic, released under the GNU General Public License v3.0 or later.",
-         "X-Music is built on Ryotunes, a fork of LiMusic, under the GNU General Public License v3.0 or later."))
+         "X Music is built on Ryotunes, a fork of LiMusic, under the GNU General Public License v3.0 or later."))
 
     desktop = share / "applications/ryotunes.desktop"
-    replace(desktop, "Name=Ryotunes\n", "Name=X-Music\n")
+    replace(desktop, "Name=Ryotunes\n", "Name=X Music\n")
     replace(desktop, "Comment=Ryoku's main music app — discover, stream, and enjoy your music collection",
             "Comment=Discover, stream, and play music with Style-X")
     replace(desktop, "Icon=ryotunes\n", "Icon=x-music\n")
     appstream = share / "metainfo/dev.ryoku.ryotunes.metainfo.xml"
-    replace(appstream, "<name>Ryotunes</name>", "<name>X-Music</name>")
+    replace(appstream, "<name>Ryotunes</name>", "<name>X Music</name>")
     replace(appstream, "<summary>Ryoku's main music app</summary>", "<summary>Native Style-X music player</summary>")
-    replace(appstream, "with Ryotunes, Ryoku's main music app.", "with X-Music.")
+    replace(appstream, "with Ryotunes, Ryoku's main music app.", "with X Music.")
     replace(appstream, "and Ryoku's colours", "and the active Style-X theme")
 
     for path, text in changes.items():
         path.write_text(text, encoding="utf-8")
     assets = Path(__file__).resolve().parent
-    shutil.copyfile(assets / "StyleXTheme.qml", client / "StyleXTheme.qml")
-    icon_dir = share / "icons/hicolor/scalable/apps"
-    icon_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(assets / "x-music.svg", icon_dir / "x-music.svg")
+    for name in ("StyleXTheme.qml", "XLiquidIcon.qml", "x-mark.svg", "x-glass.svg"):
+        shutil.copyfile(assets / name, client / name)
+
+    icons = share / "icons/hicolor"
+    icon = assets / "x-music.svg"
+    scalable = icons / "scalable/apps"
+    scalable.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(icon, scalable / icon.name)
+    # The desktop entry uses x-music; the upstream client/tray can still use ryotunes.
+    for png in icons.glob("*/apps/ryotunes.png"):
+        width, height = png.parent.parent.name.split("x")
+        subprocess.run(["rsvg-convert", "-w", width, "-h", height, "-o", str(png), str(icon)], check=True)
 
 
 if __name__ == "__main__":
@@ -270,5 +292,5 @@ if __name__ == "__main__":
         sys.exit(f"Usage: {sys.argv[0]} PACKAGE_ROOT")
     try:
         overlay(Path(sys.argv[1]))
-    except (OSError, ValueError) as error:
-        sys.exit(f"X-Music overlay: {error}")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"X Music overlay: {error}")

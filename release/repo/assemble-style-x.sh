@@ -108,6 +108,8 @@ patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/vitals.patch" > /dev
   fail 'could not apply the Style-X Vitals port'
 patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/weather.patch" > /dev/null ||
   fail 'could not apply the Style-X Weather port'
+patch --batch --forward --fuzz=0 -p1 -d "$payload" < "$port/writer.patch" > /dev/null ||
+  fail 'could not apply the Style-X Writer sidebar port'
 install -m 644 -- "$port/IslandDestinationRail.qml" "$payload/modules/iris/bar/island/"
 printf '%s\n' 'IslandDestinationRail 1.0 IslandDestinationRail.qml' >> "$payload/modules/iris/bar/island/qmldir"
 install -m 644 -- "$root/ryoku/shell/quickshell/inir/scripts/detect_sensors.py" "$payload/scripts/detect_sensors.py"
@@ -152,6 +154,7 @@ rm -- "$payload/scripts/videos/record.sh" "$payload/scripts/videos/recorder-pids
 cp -a -- "$root/ryoku/shell/quickshell/ryoshot" "$payload/ryoshot"
 install -m 644 -- "$port/"{IrisWm,IrisDockPins,IrisShellIpc,IrisWallpaper,IrisDesktopWallpaper}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/IrisAppAppearance.qml" "$payload/ryokuPort/"
+install -m 644 -- "$port/"{IrisWriterIpc.qml,WriterRecords.js} "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{RyokuSettingsState,ShellSettings,DisplaySettings,DesktopSettings,DesktopLists,ShortcutSettings,UpdateSettings,LockSettings,WallpaperSettings,PowerSettings,AnimationSettings,RecordingSettings,DictationSettings}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisVoxtype{,Shortcut,Bubble,Activity}.qml "$payload/ryokuPort/"
 install -Dm644 -- "$port/voxtype/control.py" "$payload/ryokuPort/voxtype/control.py"
@@ -163,6 +166,8 @@ install -m 644 -- "$port/"Iris{DisplayLayout,DesktopDocument,DesktopInputChoices
 install -m 644 -- "$port/"IrisShortcut{Binding,Capture}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisQuickApps{Settings,Page}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"IrisAppMenu*.qml "$payload/ryokuPort/"
+install -d -- "$payload/ryokuPort/XLiquid"
+install -m 644 -- "$root/ryoku/assets/brand/x-liquid/"{XLiquidIcon.qml,x-mark.svg,x-glass.svg} "$payload/ryokuPort/XLiquid/"
 install -m 644 -- "$root/ryoku/ui/AppPicker.qml" "$payload/ryokuPort/IrisAppPicker.qml"
 install -m 644 -- "$port/"IrisNetwork{Settings,Wifi,Bluetooth,Hotspot,Phone,IpEditor,Secret,Import,Vpn}.qml "$payload/ryokuPort/"
 install -m 644 -- "$port/"Iris{PrivacySettings,WindowPrivacy,Streamer,StreamerApps,HotspotFirewall}.qml "$payload/ryokuPort/"
@@ -206,6 +211,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'singleton IrisWallpaper 1.0 IrisWallpaper.qml' \
   'IrisDesktopWallpaper 1.0 IrisDesktopWallpaper.qml' \
   'IrisAppAppearance 1.0 IrisAppAppearance.qml' \
+  'IrisWriterIpc 1.0 IrisWriterIpc.qml' \
   'singleton IrisRyokuSettingsState 1.0 IrisRyokuSettingsState.qml' \
   'singleton IrisShellSettings 1.0 IrisShellSettings.qml' \
   'singleton IrisDisplaySettings 1.0 IrisDisplaySettings.qml' \
@@ -245,6 +251,7 @@ printf '%s\n' 'module qs.ryokuPort' 'singleton IrisWm 1.0 IrisWm.qml' \
   'IrisAppMenu 1.0 IrisAppMenu.qml' \
   'IrisAppMenuActions 1.0 IrisAppMenuActions.qml' \
   'IrisAppMenuTile 1.0 IrisAppMenuTile.qml' \
+  'IrisAppMenuIcon 1.0 IrisAppMenuIcon.qml' \
   'singleton IrisAppMenuSettings 1.0 IrisAppMenuSettings.qml' \
   'IrisAppMenuSettingsPage 1.0 IrisAppMenuSettingsPage.qml' \
   'IrisAppPicker 1.0 IrisAppPicker.qml' \
@@ -1869,7 +1876,7 @@ for clock_view in (
 ):
     patch(clock_view, [('Config.options?.time?.format ?? "hh:mm"', "DateTime.timeFormat")], port_import=False)
 patch("shell.qml", [
-    ("ShellRoot {\n    id: root\n", "ShellRoot {\n    id: root\n\n    IrisShellIpc {}\n"),
+    ("ShellRoot {\n    id: root\n", "ShellRoot {\n    id: root\n\n    IrisShellIpc {}\n    IrisWriterIpc {}\n"),
 ], root=payload)
 patch("plugin.json", [
     ('"name": "iRiS"', '"name": "Style-X"'),

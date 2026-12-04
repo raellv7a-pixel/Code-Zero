@@ -7,7 +7,7 @@
 {#if !machine.online}
   <div class="offline" role="status">
     <ThinkingOrb mode="connecting" size={20} />
-    <span>X-IA lost its local connection and is reconnecting. Check <code>systemctl --user status ryoku-rashin</code> if this continues.</span>
+    <span>X IA lost its local connection and is reconnecting. Check <code>systemctl --user status ryoku-rashin</code> if this continues.</span>
   </div>
 {/if}
 

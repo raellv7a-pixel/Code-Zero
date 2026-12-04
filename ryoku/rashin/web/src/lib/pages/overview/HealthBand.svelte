@@ -30,7 +30,7 @@
       <span class="seal t-jp" aria-hidden="true">力</span>
       <div>
         <h2>{issues.length === 1 ? "One thing needs a decision" : `${issues.length} things need a decision`}</h2>
-        <p>{passing} of {scan?.findings?.length ?? issues.length} checks pass. X-IA only hands a finding to your terminal agent when you ask.</p>
+        <p>{passing} of {scan?.findings?.length ?? issues.length} checks pass. X IA only hands a finding to your terminal agent when you ask.</p>
       </div>
       <div class="head-actions">
         <Button size="sm" variant="quiet" onclick={onopenDoctor}>Open Doctor</Button>

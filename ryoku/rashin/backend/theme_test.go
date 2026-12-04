@@ -108,13 +108,15 @@ func TestThemeUsesLiveStyleXSnapshot(t *testing.T) {
 	for _, role := range styleXRoles {
 		roles[role] = "#123456"
 	}
-	writeSnapshot := func(schema int) {
+	writeSnapshot := func(schema int, material json.RawMessage) {
 		t.Helper()
 		body, err := json.Marshal(struct {
-			Schema int `json:"schema"`
+			Schema   int             `json:"schema"`
+			Material json.RawMessage `json:"material,omitempty"`
 			Theme
 		}{
-			Schema: schema,
+			Schema:   schema,
+			Material: material,
 			Theme: Theme{
 				Roles: roles, ReduceMotion: true,
 				Appearance: &styleXAppearance{Preset: "editorial", FontUI: "Test UI", RadiusControl: 0, Spacing: 1, Scale: 1.2},
@@ -135,21 +137,31 @@ func TestThemeUsesLiveStyleXSnapshot(t *testing.T) {
 			if !th.ReduceMotion || th.Appearance == nil || th.Appearance.FontUI != "Test UI" || th.Appearance.Scale != 1.2 || th.Appearance.RadiusControl != 0 {
 				t.Fatalf("snapshot appearance was not retained: %+v", th)
 			}
-		} else if th.Appearance != nil || th.ReduceMotion {
+		} else if th.Appearance != nil || th.Material != nil || th.ReduceMotion {
 			t.Fatalf("snapshot appearance survived fallback: %+v", th)
 		}
 	}
 
 	check("scheme", "#88c0d0")
-	writeSnapshot(1)
+	writeSnapshot(1, nil)
 	check("style-x", "#123456")
+	if th := ThemeNow(); th.Material != nil {
+		t.Fatalf("old snapshot unexpectedly supplies material: %+v", th.Material)
+	}
 	roles["primary"] = "#abcdef"
-	writeSnapshot(1)
+	writeSnapshot(1, json.RawMessage(`{"glass":true}`))
 	check("style-x", "#abcdef")
-	writeSnapshot(2)
+	if th := ThemeNow(); th.Material == nil || !th.Material.Glass {
+		t.Fatalf("live glass toggle was not retained: %+v", th.Material)
+	}
+	writeSnapshot(1, json.RawMessage(`{"glass":false}`))
+	if th := ThemeNow(); th.Material == nil || th.Material.Glass {
+		t.Fatalf("live glass toggle did not turn off: %+v", th.Material)
+	}
+	writeSnapshot(2, json.RawMessage(`{"glass":true}`))
 	check("scheme", "#88c0d0")
 	roles["primary"] = "#gggggg"
-	writeSnapshot(1)
+	writeSnapshot(1, json.RawMessage(`{"glass":true}`))
 	check("scheme", "#88c0d0")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

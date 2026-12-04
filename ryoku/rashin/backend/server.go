@@ -139,6 +139,7 @@ func Serve(cfg Config) error {
 			"roles":        th.Roles,
 			"source":       th.Source,
 			"appearance":   th.Appearance,
+			"material":     th.Material,
 			"reduceMotion": th.ReduceMotion,
 			"wallpaper":    wall,
 		})
