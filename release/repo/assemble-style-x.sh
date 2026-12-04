@@ -2044,12 +2044,6 @@ card_text = card.read_text()
 first = card_text.index("    Component {\n        id: shellUpdateCard\n")
 last = card_text.index("    Component {\n        id: animeCard\n", first)
 card.write_text(card_text[:first] + card_text[last:])
-patch("services/Notepad.qml", [
-    ('property var tabs: [{ title: "Note 1", text: "" }]', 'property var tabs: [{ title: Translation.tr("Note %1").arg(1), text: "" }]'),
-    ('const name = title || `Note ${t.length + 1}`', 'const name = title || Translation.tr("Note %1").arg(t.length + 1)'),
-    ('root.tabs = [{ title: "Note 1", text: content || "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: content || "" }]'),
-    ('root.tabs = [{ title: "Note 1", text: "" }]', 'root.tabs = [{ title: Translation.tr("Note %1").arg(1), text: "" }]'),
-], root=payload, port_import=False)
 
 # The same Control Center can live in the Island or keep its independent
 # presentation. Only its host decides how to open, scroll and dismiss it.
